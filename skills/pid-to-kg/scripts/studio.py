@@ -34,6 +34,7 @@ from pidkg.store import Graph, write_duckdb  # noqa: E402
 from pidkg.summary import write_summary  # noqa: E402
 
 STUDIO_HTML = SCRIPTS_DIR / "studio" / "index.html"
+HOME_HTML = SCRIPTS_DIR / "studio" / "home.html"
 SAMPLE_DXF = REPO_ROOT / "tests" / "fixtures" / "dxf" / "sample_pid.dxf"
 
 
@@ -848,6 +849,13 @@ def make_handler(work_root: Path):
             qs = parse_qs(parsed.query)
             try:
                 if parsed.path == "/":
+                    html = HOME_HTML.read_bytes()
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Content-Length", str(len(html)))
+                    self.end_headers()
+                    self.wfile.write(html)
+                elif parsed.path == "/studio":
                     html = STUDIO_HTML.read_bytes()
                     self.send_response(HTTPStatus.OK)
                     self.send_header("Content-Type", "text/html; charset=utf-8")
