@@ -284,10 +284,17 @@
     <div class="toolbar-group">
       <select id="projectSelect" title="Active Plant Project"></select>
       <span id="tokenBadge" class="badge" style="display:none;">0 VISION TOKENS</span>
-      <button class="btn-primary" id="btnOpenUpload">+ Upload .DXF</button>
+      <button id="btnEditMode" title="Toggle Graph Edit Mode">✎ Edit Graph</button>
+      <button id="btnOpenDiff" title="Compare Two P&amp;ID Revisions (MOC Diff)">⇄ MOC Diff</button>
+      <button class="btn-primary" id="btnOpenUpload">+ Import P&amp;ID</button>
       <button id="btnLoadSample">Load Sample DXF</button>
-      <button id="btnExportGraphml">Export GraphML</button>
-      <button id="btnExportJson">Export JSON</button>
+      <select id="exportSelect" title="Export Knowledge Graph">
+        <option value="">Export ▾</option>
+        <option value="csv">CSV Schedule</option>
+        <option value="dexpi">DEXPI XML</option>
+        <option value="graphml">GraphML</option>
+        <option value="json">JSON Graph</option>
+      </select>
     </div>
   </header>
 
@@ -300,10 +307,10 @@
       </div>
       <div class="pane-scroll">
         <div class="kpi-grid">
-          <div class="kpi"><div class="kpi-val" id="kpiEq">0</div><div class="kpi-lbl">Equipment</div></div>
-          <div class="kpi"><div class="kpi-val" id="kpiInst">0</div><div class="kpi-lbl">Instruments</div></div>
-          <div class="kpi"><div class="kpi-val" id="kpiComp">0</div><div class="kpi-lbl">Valves / Comp</div></div>
-          <div class="kpi"><div class="kpi-val" id="kpiLoops">0</div><div class="kpi-lbl">Control Loops</div></div>
+          <div class="kpi" style="cursor:pointer;" title="Click to isolate Equipment" onclick="toggleKpiFilter('Equipment')"><div class="kpi-val" id="kpiEq">0</div><div class="kpi-lbl">Equipment</div></div>
+          <div class="kpi" style="cursor:pointer;" title="Click to isolate Instruments" onclick="toggleKpiFilter('Instrument')"><div class="kpi-val" id="kpiInst">0</div><div class="kpi-lbl">Instruments</div></div>
+          <div class="kpi" style="cursor:pointer;" title="Click to isolate Valves &amp; Fittings" onclick="toggleKpiFilter('Component')"><div class="kpi-val" id="kpiComp">0</div><div class="kpi-lbl">Valves / Comp</div></div>
+          <div class="kpi" style="cursor:pointer;" title="Click to isolate Control Loops" onclick="toggleKpiFilter('ControlLoop')"><div class="kpi-val" id="kpiLoops">0</div><div class="kpi-lbl">Control Loops</div></div>
         </div>
 
         <div class="section-title">Layer Visibility</div>
@@ -327,6 +334,18 @@
             <option value="spatial">CAD Coordinates</option>
             <option value="flow">Auto Flow Grid</option>
           </select>
+        </div>
+        <div class="hud-pill" id="editHud" style="display:none; border-color:var(--accent);">
+          <button class="btn-primary" id="btnOpenAddNode" style="padding:3px 8px; font-size:11px;">+ Add Node</button>
+          <button id="btnConnectMode" style="padding:3px 8px; font-size:11px;">⇄ Connect</button>
+          <select id="editEdgeType" style="padding:2px 6px; font-size:11px;">
+            <option value="FLOWS_TO">FLOWS_TO</option>
+            <option value="MEASURES">MEASURES</option>
+            <option value="SIGNAL_TO">SIGNAL_TO</option>
+            <option value="MEMBER_OF">MEMBER_OF</option>
+            <option value="FEEDS">FEEDS</option>
+          </select>
+          <span id="connectHint" style="color:#38bdf8; font-size:11px; display:none;"></span>
         </div>
       </div>
 
@@ -386,6 +405,7 @@
         <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
           <button onclick="askAssistant('What is the nearest instrument to the selected component?')">Nearest Instrument</button>
           <button onclick="askAssistant('What equipment and measuring devices are critical to the selected component?')">Critical to Selected</button>
+          <button onclick="askAssistant('Run HAZOP deviation study for the selected component')">HAZOP Study</button>
           <button onclick="askAssistant('Which equipment and measuring devices are most critical overall in this plant?')">Most Critical Assets</button>
           <button onclick="askAssistant('Show LOTO isolation valves for the selected component')">LOTO Isolation</button>
         </div>
@@ -433,19 +453,90 @@
   <div class="modal-backdrop" id="uploadModal">
     <div class="modal">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-        <strong style="font-size:14px;">Import .DXF Drawings (0 Vision Tokens)</strong>
+        <strong style="font-size:14px;">Import P&amp;ID (.DXF, .PDF, or .JSON)</strong>
         <button class="btn-ghost" id="btnCloseUpload">✕</button>
       </div>
       <label style="font-size:11px; color:var(--text-muted);">Plant / Project Name</label>
       <input type="text" id="uploadPlantName" value="My DXF Plant" style="width:100%; margin-top:4px;" />
       <div class="dropzone" id="dropzone">
-        Click or drop one or more <strong>.dxf</strong> files here
-        <input type="file" id="dxfFileInput" accept=".dxf" multiple style="display:none;" />
+        Click or drop <strong>.dxf</strong>, <strong>.pdf</strong>, or <strong>.json</strong> files here
+        <input type="file" id="dxfFileInput" accept=".dxf,.pdf,.json" multiple style="display:none;" />
       </div>
       <div id="uploadFileList" style="font-family:var(--mono); font-size:11px; color:var(--text-muted); margin-bottom:12px;"></div>
       <div style="display:flex; justify-content:flex-end; gap:8px;">
         <button id="btnCancelUpload">Cancel</button>
         <button class="btn-primary" id="btnSubmitUpload">Extract &amp; Build Graph</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Add Node Modal -->
+  <div class="modal-backdrop" id="addNodeModal">
+    <div class="modal">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+        <strong style="font-size:14px;">Add Component / Equipment / Instrument</strong>
+        <button class="btn-ghost" id="btnCloseAddNode">✕</button>
+      </div>
+      <div style="display:flex; flex-direction:column; gap:8px;">
+        <div>
+          <label style="font-size:11px; color:var(--text-muted);">Tag / ID *</label>
+          <input type="text" id="newNodeId" placeholder="e.g. P-201, PT-201, XV-201" style="width:100%; margin-top:3px;" />
+        </div>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+          <div>
+            <label style="font-size:11px; color:var(--text-muted);">Node Type</label>
+            <select id="newNodeType" style="width:100%; margin-top:3px;">
+              <option value="Equipment">Equipment</option>
+              <option value="Component" selected>Component (Valve/Fitting)</option>
+              <option value="Instrument">Instrument</option>
+              <option value="PipeSegment">PipeSegment</option>
+              <option value="ControlLoop">ControlLoop</option>
+              <option value="OffPageConnector">OffPageConnector</option>
+            </select>
+          </div>
+          <div>
+            <label style="font-size:11px; color:var(--text-muted);">Kind</label>
+            <input type="text" id="newNodeKind" placeholder="e.g. centrifugal_pump, gate_valve" style="width:100%; margin-top:3px;" />
+          </div>
+        </div>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+          <div>
+            <label style="font-size:11px; color:var(--text-muted);">Connect From (optional)</label>
+            <input type="text" id="newNodeFrom" placeholder="Upstream node ID" style="width:100%; margin-top:3px;" />
+          </div>
+          <div>
+            <label style="font-size:11px; color:var(--text-muted);">Connect To (optional)</label>
+            <input type="text" id="newNodeTo" placeholder="Downstream node ID" style="width:100%; margin-top:3px;" />
+          </div>
+        </div>
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:14px;">
+        <button id="btnCancelAddNode">Cancel</button>
+        <button class="btn-primary" id="btnSubmitAddNode">Add to Graph</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MOC Diff Modal -->
+  <div class="modal-backdrop" id="diffModal">
+    <div class="modal" style="width:560px; max-height:82vh; display:flex; flex-direction:column;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+        <strong style="font-size:14px;">Management of Change (MOC) — Graph Diff</strong>
+        <button class="btn-ghost" id="btnCloseDiff">✕</button>
+      </div>
+      <div style="display:grid; grid-template-columns:1fr 1fr auto; gap:8px; align-items:end; margin-bottom:10px;">
+        <div>
+          <label style="font-size:11px; color:var(--text-muted);">Baseline (A)</label>
+          <select id="diffProjA" style="width:100%; margin-top:3px;"></select>
+        </div>
+        <div>
+          <label style="font-size:11px; color:var(--text-muted);">Revision (B)</label>
+          <select id="diffProjB" style="width:100%; margin-top:3px;"></select>
+        </div>
+        <button class="btn-primary" id="btnRunDiff">Compare</button>
+      </div>
+      <div id="diffResults" class="md-rich" style="overflow-y:auto; flex:1; max-height:55vh;">
+        <p>Select two projects and click Compare.</p>
       </div>
     </div>
   </div>
@@ -469,6 +560,9 @@
       positions: {},
       transform: { x: 40, y: 40, k: 1 },
       pendingFiles: [],
+      editMode: false,
+      connectMode: false,
+      connectSourceId: null,
     };
 
     const $ = (id) => document.getElementById(id);
@@ -764,6 +858,27 @@
 
         g.addEventListener("click", (ev) => {
           ev.stopPropagation();
+          if (state.editMode && state.connectMode) {
+            if (!state.connectSourceId) {
+              state.connectSourceId = n.id;
+              $("connectHint").style.display = "inline";
+              $("connectHint").textContent = `From ${n.label || n.id} → click target`;
+              selectNode(n.id);
+            } else if (state.connectSourceId !== n.id) {
+              const src = state.connectSourceId;
+              state.connectSourceId = null;
+              state.connectMode = false;
+              $("btnConnectMode").classList.remove("btn-primary");
+              $("connectHint").style.display = "none";
+              applyGraphEdit({
+                action: "add_edge",
+                source: src,
+                target: n.id,
+                type: $("editEdgeType").value,
+              });
+            }
+            return;
+          }
           selectNode(n.id);
         });
         nodesLayer.appendChild(g);
@@ -826,10 +941,117 @@
           <tr><td>Confidence</td><td>${node.confidence ?? "—"}</td></tr>
         </table>
         <div class="section-title">Incoming (${incoming.length})</div>
-        ${incoming.map((e) => `<div class="edge-pill" onclick="selectNode('${e.source}')"><span>${e.source}</span><span style="color:var(--text-muted)">${e.type} →</span></div>`).join("") || `<div style="color:var(--text-dim);font-size:11px;">None</div>`}
+        ${incoming.map((e) => `<div class="edge-pill" onclick="selectNode('${e.source}')">
+          <span>${e.source}</span>
+          <span style="display:flex;align-items:center;gap:6px;">
+            <span style="color:var(--text-muted)">${e.type} →</span>
+            ${state.editMode ? `<button style="padding:1px 5px;font-size:10px;" title="Reverse direction" onclick="event.stopPropagation();applyGraphEdit({action:'reverse_edge',source:'${e.source}',target:'${e.target}',type:'${e.type}'})">⇄</button><button style="padding:1px 5px;font-size:10px;color:#f87171;" title="Delete edge" onclick="event.stopPropagation();applyGraphEdit({action:'delete_edge',source:'${e.source}',target:'${e.target}',type:'${e.type}'})">✕</button>` : ""}
+          </span>
+        </div>`).join("") || `<div style="color:var(--text-dim);font-size:11px;">None</div>`}
         <div class="section-title">Outgoing (${outgoing.length})</div>
-        ${outgoing.map((e) => `<div class="edge-pill" onclick="selectNode('${e.target}')"><span style="color:var(--text-muted)">→ ${e.type}</span><span>${e.target}</span></div>`).join("") || `<div style="color:var(--text-dim);font-size:11px;">None</div>`}
+        ${outgoing.map((e) => `<div class="edge-pill" onclick="selectNode('${e.target}')">
+          <span style="color:var(--text-muted)">→ ${e.type}</span>
+          <span style="display:flex;align-items:center;gap:6px;">
+            <span>${e.target}</span>
+            ${state.editMode ? `<button style="padding:1px 5px;font-size:10px;" title="Reverse direction" onclick="event.stopPropagation();applyGraphEdit({action:'reverse_edge',source:'${e.source}',target:'${e.target}',type:'${e.type}'})">⇄</button><button style="padding:1px 5px;font-size:10px;color:#f87171;" title="Delete edge" onclick="event.stopPropagation();applyGraphEdit({action:'delete_edge',source:'${e.source}',target:'${e.target}',type:'${e.type}'})">✕</button>` : ""}
+          </span>
+        </div>`).join("") || `<div style="color:var(--text-dim);font-size:11px;">None</div>`}
+        ${state.editMode ? `
+          <div class="section-title" style="margin-top:14px;">Edit Component</div>
+          <div style="display:flex;flex-direction:column;gap:6px;background:var(--bg-app);border:1px solid var(--border);border-radius:8px;padding:8px;">
+            <label style="font-size:10.5px;color:var(--text-muted);">Label / Tag</label>
+            <input type="text" id="editNodeLabel" value="${_escHtml(node.label || node.id)}" />
+            <label style="font-size:10.5px;color:var(--text-muted);">Type</label>
+            <select id="editNodeType">
+              ${["Equipment","Component","Instrument","PipeSegment","ControlLoop","OffPageConnector"].map((t) => `<option value="${t}" ${node.type === t ? "selected" : ""}>${t}</option>`).join("")}
+            </select>
+            <label style="font-size:10.5px;color:var(--text-muted);">Kind</label>
+            <input type="text" id="editNodeKind" value="${_escHtml(node.kind || "")}" placeholder="e.g. centrifugal_pump, gate_valve" />
+            <div style="display:flex;gap:6px;margin-top:4px;">
+              <button class="btn-primary" style="flex:1;justify-content:center;" onclick="saveNodeEdits('${_escHtml(node.id)}')">Save Changes</button>
+              <button style="color:#f87171;border-color:rgba(248,113,113,0.4);" onclick="deleteSelectedNode('${_escHtml(node.id)}')">Delete</button>
+            </div>
+          </div>
+        ` : ""}
       `;
+    }
+
+    function _refreshProjectState(data) {
+      state.project = data;
+      const stats = data.graph.stats || {};
+      const byType = stats.nodes_by_type || {};
+      $("nodeCountBadge").textContent = `${stats.nodes || 0} nodes · ${stats.edges || 0} edges`;
+      $("kpiEq").textContent = byType.Equipment || 0;
+      $("kpiInst").textContent = byType.Instrument || 0;
+      $("kpiComp").textContent = byType.Component || 0;
+      $("kpiLoops").textContent = byType.ControlLoop || byType.Loop || 0;
+      $("summaryView").innerHTML = data.summary ? renderMarkdown(data.summary) : "<p>No summary.md</p>";
+      renderFilters(byType);
+      computePositions();
+      renderGraph();
+      renderAssetList();
+      const selNode = (data.graph.nodes || []).find((n) => n.id === state.selectedNodeId) || null;
+      if (!selNode) state.selectedNodeId = null;
+      renderInspector(selNode);
+    }
+
+    async function applyGraphEdit(payload) {
+      if (!state.project) return;
+      try {
+        const data = await api("/api/edit", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ project: state.project.id, ...payload }),
+        });
+        _refreshProjectState(data);
+      } catch (_) {
+        // In-browser fallback if older studio.py is running
+        const g = state.project.graph;
+        const nodes = g.nodes || [];
+        const edges = g.edges || [];
+        if (payload.action === "add_node") {
+          if (nodes.some((n) => n.id === payload.id)) return alert(`Node '${payload.id}' already exists`);
+          nodes.push({ id: payload.id, type: payload.type || "Component", label: payload.label || payload.id, tag: payload.tag || payload.id, kind: payload.kind || null, provenance: [{ sheet: "MANUAL-EDIT", page: 1, bbox: [0.45, 0.45, 0.55, 0.55] }] });
+          if (payload.connect_from && nodes.some((n) => n.id === payload.connect_from)) edges.push({ source: payload.connect_from, target: payload.id, type: payload.edge_type || "FLOWS_TO" });
+          if (payload.connect_to && nodes.some((n) => n.id === payload.connect_to)) edges.push({ source: payload.id, target: payload.connect_to, type: payload.edge_type || "FLOWS_TO" });
+        } else if (payload.action === "update_node") {
+          const t = nodes.find((n) => n.id === payload.id);
+          if (t) { t.label = payload.label || t.label; t.tag = payload.tag || t.tag; t.type = payload.type || t.type; t.kind = payload.kind || null; }
+        } else if (payload.action === "delete_node") {
+          g.nodes = nodes.filter((n) => n.id !== payload.id);
+          g.edges = edges.filter((e) => e.source !== payload.id && e.target !== payload.id);
+        } else if (payload.action === "add_edge") {
+          if (!edges.some((e) => e.source === payload.source && e.target === payload.target && e.type === payload.type)) {
+            edges.push({ source: payload.source, target: payload.target, type: payload.type || "FLOWS_TO" });
+          }
+        } else if (payload.action === "reverse_edge") {
+          const e = edges.find((x) => x.source === payload.source && x.target === payload.target && (!payload.type || x.type === payload.type));
+          if (e) { const tmp = e.source; e.source = e.target; e.target = tmp; }
+        } else if (payload.action === "delete_edge") {
+          g.edges = edges.filter((x) => !(x.source === payload.source && x.target === payload.target && (!payload.type || x.type === payload.type)));
+        }
+        const nbt = {};
+        for (const n of g.nodes) nbt[n.type] = (nbt[n.type] || 0) + 1;
+        g.stats = { ...(g.stats || {}), nodes: g.nodes.length, edges: g.edges.length, nodes_by_type: nbt };
+        _refreshProjectState(state.project);
+      }
+    }
+
+    async function saveNodeEdits(id) {
+      await applyGraphEdit({
+        action: "update_node",
+        id,
+        label: $("editNodeLabel").value.trim(),
+        tag: $("editNodeLabel").value.trim(),
+        type: $("editNodeType").value,
+        kind: $("editNodeKind").value.trim(),
+      });
+    }
+
+    async function deleteSelectedNode(id) {
+      if (!confirm(`Remove '${id}' and all its connections from the graph?`)) return;
+      state.selectedNodeId = null;
+      await applyGraphEdit({ action: "delete_node", id });
     }
 
     function _escHtml(s) {
@@ -985,6 +1207,24 @@
       bar.className = "qa-bar";
       bar.innerHTML = `<span><strong>Warning Verification:</strong> ${verifiedWarnings} / ${totalWarnings} warnings verified</span>`;
       el.prepend(bar);
+
+      // Append Audit Trail section
+      const auditWrap = document.createElement("details");
+      auditWrap.style.marginTop = "12px";
+      auditWrap.innerHTML = `<summary style="cursor:pointer;color:var(--text-muted);font-size:11.5px;font-weight:600;">Audit Trail (Edit &amp; Verification History)</summary><div id="auditLogBody" style="margin-top:6px;font-size:11px;color:var(--text-muted);">Loading...</div>`;
+      auditWrap.ontoggle = async () => {
+        if (!auditWrap.open || !state.project) return;
+        try {
+          const res = await api(`/api/audit?name=${encodeURIComponent(state.project.id)}`);
+          const rows = res.audit || [];
+          $("auditLogBody").innerHTML = rows.length
+            ? rows.map((r) => `<div style="padding:4px 0;border-bottom:1px solid var(--border);font-family:var(--mono);"><strong>${_escHtml(r.action)}</strong> · <span style="color:var(--text-dim);">${_escHtml(r.ts)}</span><br/><span>${_escHtml(JSON.stringify(r.detail))}</span></div>`).join("")
+            : "<p>No edits or verifications recorded yet.</p>";
+        } catch (err) {
+          $("auditLogBody").textContent = "Audit log unavailable (restart studio.py to enable).";
+        }
+      };
+      el.appendChild(auditWrap);
     }
 
     async function quickTrace(action, id) {
@@ -1031,7 +1271,13 @@
       }
       const plantWideKw = ["most critical", "overall", "plant", "all critical", "top critical", "ranking", "list all", "all instruments", "all equipment"];
       const forcePlant = plantWideKw.some((k) => qLow.includes(k)) && !targetId;
-      if (!targetId && !forcePlant && selectedId && byId[selectedId]) targetId = selectedId;
+      let intent = "criticality";
+      if (forcePlant) intent = "plant_wide";
+      else if (qLow.includes("nearest") || qLow.includes("closest")) intent = "nearest";
+      else if (qLow.includes("loto") || qLow.includes("isolat") || qLow.includes("lockout")) intent = "loto";
+      else if (qLow.includes("hazop") || qLow.includes("deviation") || qLow.includes("overpressure")) intent = "hazop";
+
+      if (!targetId && intent !== "plant_wide" && selectedId && byId[selectedId]) targetId = selectedId;
 
       const walkFlow = (startId, dir) => {
         const seen = new Map();
@@ -1056,6 +1302,14 @@
       };
 
       if (!targetId) {
+        if (intent !== "plant_wide") {
+          return {
+            answer: `### Select a Component First\nClick any equipment, valve, or pipe segment on the canvas (or type its tag) to run **${intent.toUpperCase()}** analysis.`,
+            critical_instruments: [],
+            critical_equipment: [],
+            isolation_valves: [],
+          };
+        }
         const scored = nodes
           .filter((n) => ["Equipment", "Component", "Instrument", "OffPageConnector"].includes(n.type))
           .map((n) => {
@@ -1123,14 +1377,45 @@
       }
       critEq.sort((a, b) => a.hops - b.hops);
       isoValves.sort((a, b) => a.hops - b.hops);
+      const tLbl = tNode.label || tNode.id;
+      const connectedInst = instList.filter((x) => x.hops <= 4);
 
-      const nearest = instList[0];
-      const nearestLine = nearest ? `\n- **Nearest Instrument:** \`${nearest.label}\` (${nearest.role})` : "";
+      if (intent === "nearest") {
+        const topNear = instList.slice(0, 5);
+        const best = topNear[0];
+        return {
+          answer: `### Nearest Instruments to \`${tLbl}\` (${tNode.kind || tNode.type})\n` + (best ? `- **Closest Match:** \`${best.label}\` (${best.role})` : "- No instruments found."),
+          critical_instruments: topNear,
+          critical_equipment: [],
+          isolation_valves: [],
+        };
+      }
+      if (intent === "loto") {
+        const upIso = isoValves.filter((v) => v.direction === "upstream");
+        const dnIso = isoValves.filter((v) => v.direction === "downstream");
+        return {
+          answer: `### LOTO Isolation Plan for \`${tLbl}\` (${tNode.kind || tNode.type})\n- **Upstream Block Valves:** ${upIso.length} found\n- **Downstream Block Valves:** ${dnIso.length} found\n- Close & lock/tag these boundary valves before maintenance.`,
+          critical_instruments: [],
+          critical_equipment: [],
+          isolation_valves: isoValves.slice(0, 6),
+        };
+      }
+      if (intent === "hazop") {
+        const relief = critEq.filter((x) => x.kind === "relief_valve");
+        const upIso = isoValves.filter((v) => v.direction === "upstream").slice(0, 2).map((v) => `\`${v.label}\``).join(", ") || "None found";
+        return {
+          answer: `### HAZOP Deviation Study for \`${tLbl}\` (${tNode.kind || tNode.type})\n- **NO / LESS FLOW:** Impacts **${downMap.size} downstream node(s)**. Upstream isolation: ${upIso}.\n- **MORE FLOW / HIGH PRESSURE:** ${relief.length ? "Safeguarded by " + relief.map((r) => `\`${r.label}\``).join(", ") : "⚠ **GAP:** No `relief_valve` / PSV on connected path."}\n- **LOSS OF MEASUREMENT:** ${connectedInst.length ? `${connectedInst.length} connected instrument(s) (\`${connectedInst[0].label}\` closest).` : "⚠ **GAP:** No connected instruments within 4 hops."}`,
+          critical_instruments: connectedInst.slice(0, 5),
+          critical_equipment: relief.length ? relief : critEq.slice(0, 4),
+          isolation_valves: [],
+        };
+      }
+
       return {
-        answer: `### Analysis for \`${tNode.label || tNode.id}\` (${tNode.kind || tNode.type})\n- **Flow Reachability:** ${upMap.size} upstream, ${downMap.size} downstream nodes${nearestLine}`,
-        critical_instruments: instList,
+        answer: `### Criticality Brief for \`${tLbl}\` (${tNode.kind || tNode.type})\n- **Flow Reachability:** ${upMap.size} upstream, ${downMap.size} downstream nodes\n- **Connected Measuring Devices:** ${connectedInst.length} within 4 flow hops\n- **Critical Equipment / Safety Valves:** ${critEq.length} on connected paths` + (connectedInst.length ? "" : "\n- *Blind Spot:* No instruments linked within 4 hops."),
+        critical_instruments: connectedInst.slice(0, 8),
         critical_equipment: critEq.slice(0, 8),
-        isolation_valves: isoValves.slice(0, 6),
+        isolation_valves: [],
       };
     }
 
@@ -1386,12 +1671,22 @@
       if (e.key === "Enter") askAssistant();
     });
 
-    $("btnExportGraphml").onclick = () => {
-      if (state.project) window.location = `/api/export?name=${encodeURIComponent(state.project.id)}&format=graphml`;
+    $("exportSelect").onchange = (e) => {
+      const fmt = e.target.value;
+      if (fmt && state.project) {
+        window.location = `/api/export?name=${encodeURIComponent(state.project.id)}&format=${encodeURIComponent(fmt)}`;
+      }
+      e.target.value = "";
     };
-    $("btnExportJson").onclick = () => {
-      if (state.project) window.location = `/api/export?name=${encodeURIComponent(state.project.id)}&format=json`;
-    };
+    function toggleKpiFilter(type) {
+      const allKeys = Object.keys(TYPE_META);
+      const onlyThis = state.visibleTypes.size === 1 && state.visibleTypes.has(type);
+      state.visibleTypes = onlyThis ? new Set(allKeys) : new Set(type === "ControlLoop" ? ["ControlLoop", "Loop"] : [type]);
+      const byType = state.project?.graph?.stats?.nodes_by_type || {};
+      renderFilters(byType);
+      renderGraph();
+      renderAssetList();
+    }
 
     async function loadSample() {
       const res = await api("/api/load-sample", { method: "POST", body: "{}" });
@@ -1399,6 +1694,92 @@
     }
     $("btnLoadSample").onclick = loadSample;
     $("btnEmptySample").onclick = loadSample;
+
+    // MOC Diff Modal
+    $("btnOpenDiff").onclick = async () => {
+      try {
+        const { projects } = await api("/api/projects");
+        const opts = projects.map((p) => `<option value="${_escHtml(p.id)}">${_escHtml(p.name)}</option>`).join("");
+        $("diffProjA").innerHTML = opts;
+        $("diffProjB").innerHTML = opts;
+        if (state.project) $("diffProjA").value = state.project.id;
+        if (projects.length > 1) $("diffProjB").value = projects[1].id;
+      } catch (_) {}
+      $("diffModal").classList.add("open");
+    };
+    $("btnCloseDiff").onclick = () => $("diffModal").classList.remove("open");
+    $("btnRunDiff").onclick = async () => {
+      const a = $("diffProjA").value, b = $("diffProjB").value;
+      $("diffResults").innerHTML = "<p>Comparing...</p>";
+      try {
+        const d = await api("/api/diff", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ project_a: a, project_b: b }),
+        });
+        $("diffResults").innerHTML = `
+          <div class="qa-bar">
+            <span><strong>+${d.added_nodes.length}</strong> added · <strong style="color:#f87171;">-${d.removed_nodes.length}</strong> removed · <strong>${d.changed_nodes.length}</strong> modified nodes · <strong>+${d.added_edges.length}/-${d.removed_edges.length}</strong> edges</span>
+          </div>
+          ${d.added_nodes.length ? `<h3>Added Nodes (${d.added_nodes.length})</h3><ul>${d.added_nodes.slice(0, 25).map((n) => `<li><code>${_escHtml(n.label)}</code> (${_escHtml(n.type)}${n.kind ? " · " + _escHtml(n.kind) : ""})</li>`).join("")}</ul>` : ""}
+          ${d.removed_nodes.length ? `<h3>Removed Nodes (${d.removed_nodes.length})</h3><ul>${d.removed_nodes.slice(0, 25).map((n) => `<li><code>${_escHtml(n.label)}</code> (${_escHtml(n.type)})</li>`).join("")}</ul>` : ""}
+          ${d.changed_nodes.length ? `<h3>Modified Nodes (${d.changed_nodes.length})</h3><ul>${d.changed_nodes.slice(0, 25).map((n) => `<li><code>${_escHtml(n.id)}</code>: ${_escHtml(n.before)} → ${_escHtml(n.after)}</li>`).join("")}</ul>` : ""}
+          ${d.added_edges.length ? `<h3>Added Connections (${d.added_edges.length})</h3><ul>${d.added_edges.slice(0, 20).map((e) => `<li><code>${_escHtml(e.source)}</code> → <code>${_escHtml(e.target)}</code> (${_escHtml(e.type)})</li>`).join("")}</ul>` : ""}
+          ${d.removed_edges.length ? `<h3>Removed Connections (${d.removed_edges.length})</h3><ul>${d.removed_edges.slice(0, 20).map((e) => `<li><code>${_escHtml(e.source)}</code> → <code>${_escHtml(e.target)}</code> (${_escHtml(e.type)})</li>`).join("")}</ul>` : ""}
+        `;
+      } catch (err) {
+        $("diffResults").innerHTML = `<p style="color:#f87171;">Error: ${_escHtml(err.message)}</p>`;
+      }
+    };
+
+    // Edit Mode & Add Node Modal
+    $("btnEditMode").onclick = () => {
+      state.editMode = !state.editMode;
+      state.connectMode = false;
+      state.connectSourceId = null;
+      $("btnEditMode").classList.toggle("btn-primary", state.editMode);
+      $("editHud").style.display = state.editMode ? "flex" : "none";
+      $("btnConnectMode").classList.remove("btn-primary");
+      $("connectHint").style.display = "none";
+      const node = (state.project?.graph?.nodes || []).find((n) => n.id === state.selectedNodeId);
+      renderInspector(node || null);
+    };
+    $("btnConnectMode").onclick = () => {
+      state.connectMode = !state.connectMode;
+      state.connectSourceId = null;
+      $("btnConnectMode").classList.toggle("btn-primary", state.connectMode);
+      $("connectHint").style.display = state.connectMode ? "inline" : "none";
+      $("connectHint").textContent = "Click source node";
+    };
+    const openAddNode = () => {
+      if (!state.project) return alert("Load or select a project first.");
+      $("newNodeId").value = "";
+      $("newNodeKind").value = "";
+      $("newNodeFrom").value = state.selectedNodeId || "";
+      $("newNodeTo").value = "";
+      $("addNodeModal").classList.add("open");
+    };
+    const closeAddNode = () => $("addNodeModal").classList.remove("open");
+    $("btnOpenAddNode").onclick = openAddNode;
+    $("btnCloseAddNode").onclick = closeAddNode;
+    $("btnCancelAddNode").onclick = closeAddNode;
+    $("btnSubmitAddNode").onclick = async () => {
+      const id = $("newNodeId").value.trim();
+      if (!id) return alert("Enter a Tag / ID.");
+      await applyGraphEdit({
+        action: "add_node",
+        id,
+        label: id,
+        tag: id,
+        type: $("newNodeType").value,
+        kind: $("newNodeKind").value.trim() || null,
+        connect_from: $("newNodeFrom").value.trim(),
+        connect_to: $("newNodeTo").value.trim(),
+        edge_type: $("editEdgeType").value,
+      });
+      closeAddNode();
+      selectNode(id);
+    };
 
     // Upload Modal
     function openUpload() { $("uploadModal").classList.add("open"); }
@@ -1416,8 +1797,8 @@
       setFiles(Array.from(e.dataTransfer.files));
     };
     function setFiles(files) {
-      state.pendingFiles = files.filter((f) => f.name.toLowerCase().endsWith(".dxf"));
-      $("uploadFileList").textContent = state.pendingFiles.map((f) => f.name).join(", ") || "No .dxf files selected";
+      state.pendingFiles = files.filter((f) => /\.(dxf|pdf|json)$/i.test(f.name));
+      $("uploadFileList").textContent = state.pendingFiles.map((f) => f.name).join(", ") || "No .dxf, .pdf, or .json files selected";
     }
     $("btnSubmitUpload").onclick = async () => {
       if (!state.pendingFiles.length) return alert("Select at least one .dxf file.");

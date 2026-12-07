@@ -73,6 +73,56 @@ def test_studio_end_to_end(tmp_path: Path):
         status, gml = _req(port, "GET", "/api/export?name=sample-plant&format=graphml")
         assert status == 200
         assert b"<graphml" in gml
+
+        # Health check
+        status, raw = _req(port, "GET", "/healthz")
+        assert status == 200
+        assert json.loads(raw.decode("utf-8"))["status"] == "ok"
+
+        # CSV engineering schedule export & DEXPI XML export
+        status, csv_bytes = _req(port, "GET", "/api/export?name=sample-plant&format=csv")
+        assert status == 200
+        assert b"ID,Tag,Type,Kind" in csv_bytes
+
+        status, dexpi_bytes = _req(port, "GET", "/api/export?name=sample-plant&format=dexpi")
+        assert status == 200
+        assert b"<PlantModel" in dexpi_bytes
+
+        # MOC Diff
+        status, raw = _req(port, "POST", "/api/diff", {"project_a": "sample-plant", "project_b": "sample-plant"})
+        assert status == 200
+        assert json.loads(raw.decode("utf-8"))["added_nodes"] == []
+
+        # Read-only SQL guard blocks mutating statements
+        status, err_raw = _req(port, "POST", "/api/query", {"project": "sample-plant", "action": "sql", "target": "DROP TABLE nodes"})
+        assert status == 400
+        assert "Blocked" in json.loads(err_raw.decode("utf-8"))["error"]
+
+        # AI Assistant: HAZOP & nearest instrument
+        status, raw = _req(port, "POST", "/api/assistant", {"project": "sample-plant", "question": "Run HAZOP study for P-101"})
+        assert status == 200
+        ares = json.loads(raw.decode("utf-8"))
+        assert "HAZOP" in ares["answer"]
+
+        status, raw = _req(port, "POST", "/api/assistant", {"project": "sample-plant", "question": "What is the nearest instrument to P-101?"})
+        assert status == 200
+        nres = json.loads(raw.decode("utf-8"))
+        assert len(nres["critical_instruments"]) > 0
+        assert nres["isolation_valves"] == []
+
+        # Edit graph + QA verify + Audit trail
+        status, raw = _req(port, "POST", "/api/edit", {"project": "sample-plant", "action": "add_node", "id": "P-999", "type": "Equipment", "kind": "centrifugal_pump"})
+        assert status == 200
+        assert json.loads(raw.decode("utf-8"))["graph"]["stats"]["nodes"] > res["stats"]["nodes"]
+
+        status, _ = _req(port, "POST", "/api/qa-verify", {"project": "sample-plant", "key": "warning|test|P-999", "verified": True})
+        assert status == 200
+
+        status, raw = _req(port, "GET", "/api/audit?name=sample-plant")
+        assert status == 200
+        audit = json.loads(raw.decode("utf-8"))["audit"]
+        assert len(audit) >= 2
+        assert {a["action"] for a in audit} >= {"edit:add_node", "qa_verify"}
     finally:
         server.shutdown()
         server.server_close()

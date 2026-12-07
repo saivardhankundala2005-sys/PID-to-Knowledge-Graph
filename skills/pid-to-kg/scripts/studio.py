@@ -170,15 +170,294 @@ def _run_query(work_root: Path, body: dict[str, Any]) -> dict[str, Any]:
     if action == "sql":
         import duckdb
 
+        sql_clean = target.strip().rstrip(";").strip()
+        if not sql_clean or ";" in sql_clean:
+            raise ValueError("Only a single read-only SQL statement is allowed")
+        first_kw = sql_clean.split(None, 1)[0].upper()
+        if first_kw not in ("SELECT", "WITH", "DESCRIBE", "SHOW", "PRAGMA"):
+            raise ValueError(f"Blocked non-read-only SQL statement '{first_kw}'")
         con = duckdb.connect(str(kg_dir / "graph.duckdb"), read_only=True)
         try:
-            cur = con.execute(target)
+            cur = con.execute(sql_clean)
             cols = [d[0] for d in cur.description] if cur.description else []
             rows = [dict(zip(cols, r)) for r in cur.fetchall()]
             return {"rows": rows}
         finally:
             con.close()
     raise ValueError(f"Unknown query action: {action}")
+
+
+def _extract_pdf_pages(pdf_path: Path, start_page: int = 1) -> list[Any]:
+    """Extract ISA-tagged instruments, valves, and equipment from a PDF's text layer."""
+    import pypdfium2 as pdfium
+    from pidkg.isa import normalize_tag, parse_isa_tag
+    from pidkg.models import Component, Equipment, Instrument, PageExtraction, SheetInfo
+    from pidkg.pdf import text_runs
+
+    CONTROL_VALVE_PREFIXES = {"FV", "PV", "LV", "TV", "KV", "XV", "UV", "FCV", "PCV", "LCV", "TCV"}
+    RELIEF_VALVE_PREFIXES = {"PSV", "PRV", "PSE", "TSV", "VRV", "PVRV"}
+    EQ_PREFIX_MAP = {"P": "centrifugal_pump", "E": "heat_exchanger", "HX": "heat_exchanger", "TK": "tank", "T": "tank", "V": "vessel", "R": "reactor", "C": "compressor", "K": "compressor"}
+
+    doc = pdfium.PdfDocument(str(pdf_path))
+    pages_out: list[PageExtraction] = []
+    try:
+        for idx in range(len(doc)):
+            runs = text_runs(doc, idx)
+            instruments: list[Instrument] = []
+            components: list[Component] = []
+            equipment: list[Equipment] = []
+            seen: set[str] = set()
+            for r in runs:
+                txt = str(r.get("text") or "").strip()
+                if not txt:
+                    continue
+                norm = normalize_tag(txt)
+                if not norm or norm in seen:
+                    continue
+                bbox = r.get("bbox") or [0.1, 0.1, 0.2, 0.2]
+                isa = parse_isa_tag(norm)
+                if isa:
+                    seen.add(norm)
+                    if isa.letters in RELIEF_VALVE_PREFIXES:
+                        components.append(Component(id=norm, tag=norm, kind="relief_valve", bbox=bbox, confidence=0.85))
+                    elif isa.letters in CONTROL_VALVE_PREFIXES:
+                        components.append(Component(id=norm, tag=norm, kind="control_valve", bbox=bbox, confidence=0.85))
+                    else:
+                        instruments.append(Instrument(id=norm, tag=norm, location="field", bbox=bbox, confidence=0.85))
+                elif "-" in norm:
+                    prefix = norm.split("-", 1)[0]
+                    if prefix in EQ_PREFIX_MAP and norm.split("-", 1)[1][:1].isdigit():
+                        seen.add(norm)
+                        equipment.append(Equipment(id=norm, tag=norm, kind=EQ_PREFIX_MAP[prefix], bbox=bbox, confidence=0.8))
+            pages_out.append(
+                PageExtraction(
+                    page=start_page + idx,
+                    sheet=SheetInfo(drawing_number=f"{pdf_path.stem}_p{idx + 1}", title=pdf_path.stem, drawing_type="pid"),
+                    equipment=equipment,
+                    components=components,
+                    instruments=instruments,
+                )
+            )
+    finally:
+        doc.close()
+    return pages_out
+
+
+def _export_dexpi_xml(g: Graph) -> bytes:
+    import xml.etree.ElementTree as ET
+
+    root = ET.Element("PlantModel", SchemaVersion="4.1.1", OriginatingSystem="PID-to-Knowledge-Graph")
+    plant_name = next((n.label for n in g.nodes.values() if n.type == "Plant" and n.label), "Plant")
+    info = ET.SubElement(root, "PlantInformation", Application="PID-to-Knowledge-Graph", PlantName=plant_name)
+    ET.SubElement(info, "UnitsOfMeasure")
+
+    for nid, n in sorted(g.nodes.items()):
+        if n.type in ("Plant", "Sheet"):
+            continue
+        tag_name = {
+            "Equipment": "Equipment",
+            "Component": "PipingComponent",
+            "Instrument": "ProcessInstrumentationFunction",
+            "PipeSegment": "PipingNetworkSegment",
+            "ControlLoop": "ProcessControlLoop",
+            "OffPageConnector": "OffPageConnector",
+        }.get(n.type, "GenericObject")
+        attrs = {
+            "ID": nid,
+            "TagName": n.tag or n.label or nid,
+            "ComponentClass": n.dexpi_class or n.kind or n.type,
+        }
+        if n.kind:
+            attrs["Kind"] = n.kind
+        el = ET.SubElement(root, tag_name, **attrs)
+        for e in g.out.get(nid, []):
+            ET.SubElement(el, "Association", Type=e.type, TargetID=e.target)
+
+    return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+
+
+def _diff_projects(work_root: Path, body: dict[str, Any]) -> dict[str, Any]:
+    a_name = _safe_slug(str(body.get("project_a", "")))
+    b_name = _safe_slug(str(body.get("project_b", "")))
+    ga_path = work_root / a_name / "kg" / "graph.json"
+    gb_path = work_root / b_name / "kg" / "graph.json"
+    if not ga_path.exists() or not gb_path.exists():
+        raise FileNotFoundError("Both projects must exist to compare")
+    ga = json.loads(ga_path.read_text(encoding="utf-8"))
+    gb = json.loads(gb_path.read_text(encoding="utf-8"))
+
+    na = {n["id"]: n for n in ga.get("nodes", []) if n.get("type") not in ("Plant", "Sheet")}
+    nb = {n["id"]: n for n in gb.get("nodes", []) if n.get("type") not in ("Plant", "Sheet")}
+
+    added_nodes = [{"id": k, "label": nb[k].get("label", k), "type": nb[k].get("type"), "kind": nb[k].get("kind")} for k in sorted(nb.keys() - na.keys())]
+    removed_nodes = [{"id": k, "label": na[k].get("label", k), "type": na[k].get("type"), "kind": na[k].get("kind")} for k in sorted(na.keys() - nb.keys())]
+    changed_nodes = []
+    for k in sorted(na.keys() & nb.keys()):
+        if (na[k].get("type"), na[k].get("kind"), na[k].get("label")) != (nb[k].get("type"), nb[k].get("kind"), nb[k].get("label")):
+            changed_nodes.append({
+                "id": k,
+                "before": f"{na[k].get('type')} / {na[k].get('kind')}",
+                "after": f"{nb[k].get('type')} / {nb[k].get('kind')}",
+            })
+
+    ea = {(e["source"], e["target"], e.get("type", "FLOWS_TO")) for e in ga.get("edges", [])}
+    eb = {(e["source"], e["target"], e.get("type", "FLOWS_TO")) for e in gb.get("edges", [])}
+    added_edges = [{"source": s, "target": t, "type": tp} for s, t, tp in sorted(eb - ea)]
+    removed_edges = [{"source": s, "target": t, "type": tp} for s, t, tp in sorted(ea - eb)]
+
+    return {
+        "project_a": a_name,
+        "project_b": b_name,
+        "added_nodes": added_nodes,
+        "removed_nodes": removed_nodes,
+        "changed_nodes": changed_nodes,
+        "added_edges": added_edges,
+        "removed_edges": removed_edges,
+    }
+
+
+def _append_audit(kg_dir: Path, action: str, detail: dict[str, Any]) -> None:
+    from datetime import datetime, timezone
+
+    entry = {
+        "ts": datetime.now(timezone.utc).isoformat(),
+        "action": action,
+        "detail": detail,
+    }
+    apath = kg_dir / "audit_log.jsonl"
+    with apath.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(entry) + "\n")
+
+
+def _apply_graph_edit(work_root: Path, body: dict[str, Any]) -> dict[str, Any]:
+    name = _safe_slug(str(body.get("project", "")))
+    pdir = work_root / name
+    kg_dir = pdir / "kg"
+    gpath = kg_dir / "graph.json"
+    if not gpath.exists():
+        raise FileNotFoundError(f"Project '{name}' not found")
+
+    raw = json.loads(gpath.read_text(encoding="utf-8"))
+    nodes: list[dict[str, Any]] = raw.get("nodes", [])
+    edges: list[dict[str, Any]] = raw.get("edges", [])
+    action = str(body.get("action", "")).strip()
+
+    if action == "add_node":
+        nid = str(body.get("id") or body.get("tag") or body.get("label") or "").strip()
+        if not nid:
+            raise ValueError("Node ID / Tag is required")
+        if any(n.get("id") == nid for n in nodes):
+            raise ValueError(f"Node '{nid}' already exists")
+        ntype = str(body.get("type") or "Component").strip()
+        label = str(body.get("label") or nid).strip()
+        kind = str(body.get("kind") or "").strip() or None
+        bbox = body.get("bbox") or [0.45, 0.45, 0.55, 0.55]
+        new_node: dict[str, Any] = {
+            "id": nid,
+            "type": ntype,
+            "label": label,
+            "tag": str(body.get("tag") or label).strip(),
+            "kind": kind,
+            "confidence": 1.0,
+            "provenance": [{"sheet": "MANUAL-EDIT", "page": 1, "bbox": bbox}],
+        }
+        nodes.append(new_node)
+        connect_from = str(body.get("connect_from") or "").strip()
+        connect_to = str(body.get("connect_to") or "").strip()
+        edge_type = str(body.get("edge_type") or "FLOWS_TO").strip()
+        if connect_from and any(n.get("id") == connect_from for n in nodes):
+            edges.append({"source": connect_from, "target": nid, "type": edge_type})
+        if connect_to and any(n.get("id") == connect_to for n in nodes):
+            edges.append({"source": nid, "target": connect_to, "type": edge_type})
+
+    elif action == "update_node":
+        nid = str(body.get("id") or "").strip()
+        target = next((n for n in nodes if n.get("id") == nid), None)
+        if not target:
+            raise ValueError(f"Node '{nid}' not found")
+        if body.get("label") is not None:
+            target["label"] = str(body["label"]).strip() or target["label"]
+        if body.get("tag") is not None:
+            target["tag"] = str(body["tag"]).strip() or None
+        if body.get("type") is not None:
+            target["type"] = str(body["type"]).strip() or target["type"]
+        if body.get("kind") is not None:
+            target["kind"] = str(body["kind"]).strip() or None
+
+    elif action == "delete_node":
+        nid = str(body.get("id") or "").strip()
+        before = len(nodes)
+        nodes[:] = [n for n in nodes if n.get("id") != nid]
+        if len(nodes) == before:
+            raise ValueError(f"Node '{nid}' not found")
+        edges[:] = [e for e in edges if e.get("source") != nid and e.get("target") != nid]
+
+    elif action == "add_edge":
+        src = str(body.get("source") or "").strip()
+        dst = str(body.get("target") or "").strip()
+        etype = str(body.get("type") or "FLOWS_TO").strip()
+        if not src or not dst or src == dst:
+            raise ValueError("Valid distinct source and target nodes are required")
+        node_ids = {n.get("id") for n in nodes}
+        if src not in node_ids or dst not in node_ids:
+            raise ValueError("Source or target node not found")
+        if not any(e.get("source") == src and e.get("target") == dst and e.get("type") == etype for e in edges):
+            edges.append({"source": src, "target": dst, "type": etype})
+
+    elif action == "reverse_edge":
+        src = str(body.get("source") or "").strip()
+        dst = str(body.get("target") or "").strip()
+        etype = str(body.get("type") or "").strip()
+        match = next(
+            (e for e in edges if e.get("source") == src and e.get("target") == dst and (not etype or e.get("type") == etype)),
+            None,
+        )
+        if not match:
+            raise ValueError("Edge not found")
+        match["source"], match["target"] = match["target"], match["source"]
+
+    elif action == "delete_edge":
+        src = str(body.get("source") or "").strip()
+        dst = str(body.get("target") or "").strip()
+        etype = str(body.get("type") or "").strip()
+        before = len(edges)
+        edges[:] = [
+            e for e in edges
+            if not (e.get("source") == src and e.get("target") == dst and (not etype or e.get("type") == etype))
+        ]
+        if len(edges) == before:
+            raise ValueError("Edge not found")
+    else:
+        raise ValueError(f"Unknown edit action: {action}")
+
+    # Recompute stats
+    nodes_by_type: dict[str, int] = {}
+    for n in nodes:
+        t = str(n.get("type") or "Unknown")
+        nodes_by_type[t] = nodes_by_type.get(t, 0) + 1
+    edges_by_type: dict[str, int] = {}
+    for e in edges:
+        t = str(e.get("type") or "FLOWS_TO")
+        edges_by_type[t] = edges_by_type.get(t, 0) + 1
+
+    raw["nodes"] = nodes
+    raw["edges"] = edges
+    stats = raw.get("stats", {})
+    stats["nodes"] = len(nodes)
+    stats["edges"] = len(edges)
+    stats["nodes_by_type"] = nodes_by_type
+    stats["edges_by_type"] = edges_by_type
+    raw["stats"] = stats
+
+    gpath.write_text(json.dumps(raw, indent=1), encoding="utf-8")
+    _append_audit(kg_dir, f"edit:{action}", {k: v for k, v in body.items() if k != "project"})
+    try:
+        kg = Graph.load(gpath)
+        write_duckdb(kg, kg_dir / "graph.duckdb")
+        (kg_dir / "summary.md").write_text(write_summary(kg), encoding="utf-8")
+    except Exception:
+        pass
+    return _load_project_payload(work_root, name)
 
 
 _ISOLATION_KINDS = {
@@ -305,7 +584,17 @@ def _run_assistant(work_root: Path, body: dict[str, Any]) -> dict[str, Any]:
         (n.tag or "").lower() in q_low for n in g.nodes.values() if n.tag and len(n.tag) >= 3
     )
 
-    target_id = None if force_plant_wide else _find_node_in_question(g, question, selected_id)
+    intent = "criticality"
+    if force_plant_wide:
+        intent = "plant_wide"
+    elif any(k in q_low for k in ("nearest", "closest")):
+        intent = "nearest"
+    elif any(k in q_low for k in ("loto", "isolat", "lockout", "block valve")):
+        intent = "loto"
+    elif any(k in q_low for k in ("hazop", "deviation", "overpressure", "no flow", "more flow", "safeguard")):
+        intent = "hazop"
+
+    target_id = None if intent == "plant_wide" else _find_node_in_question(g, question, selected_id)
 
     # Compute plant-wide criticality scores for all Equipment, Component, Instrument nodes
     scored: list[dict[str, Any]] = []
@@ -356,6 +645,16 @@ def _run_assistant(work_root: Path, body: dict[str, Any]) -> dict[str, Any]:
     scored.sort(key=lambda x: x["score"], reverse=True)
 
     if not target_id:
+        if intent != "plant_wide":
+            return {
+                "mode": "prompt",
+                "intent": intent,
+                "target": None,
+                "answer": "### Select a Component First\nClick any equipment, valve, or pipe segment on the canvas (or type its tag, e.g. `UV-70609`) to run **" + intent.upper() + "** analysis.",
+                "critical_instruments": [],
+                "critical_equipment": [],
+                "isolation_valves": [],
+            }
         top_eq_comp = [x for x in scored if x["type"] in ("Equipment", "Component", "OffPageConnector")][:8]
         top_inst = [x for x in scored if x["type"] == "Instrument"][:8]
         loops = [
@@ -446,27 +745,83 @@ def _run_assistant(work_root: Path, body: dict[str, Any]) -> dict[str, Any]:
     eq_list = crit_eq[:10]
 
     t_label = t_node.label or t_node.id
+    has_relief = any(x["kind"] == "relief_valve" for x in crit_eq)
+    connected_inst = [x for x in crit_inst.values() if x.get("hops", 999) <= 4]
+
+    if intent == "nearest":
+        top_near = nearest_inst[:5]
+        best = top_near[0] if top_near else None
+        ans = (
+            f"### Nearest Instruments to `{t_label}` ({t_node.kind or t_node.type})\n"
+            + (f"- **Closest Match:** `{best['label']}` ({best['role']})" if best else "- No instruments found in graph.")
+        )
+        return {
+            "mode": "target",
+            "intent": intent,
+            "target": {"id": t_node.id, "label": t_label, "type": t_node.type, "kind": t_node.kind or t_node.type},
+            "answer": ans,
+            "critical_instruments": top_near,
+            "critical_equipment": [],
+            "isolation_valves": [],
+        }
+
+    if intent == "loto":
+        up_iso = [v for v in iso_valves if v["direction"] == "upstream"]
+        dn_iso = [v for v in iso_valves if v["direction"] == "downstream"]
+        ans = (
+            f"### LOTO Isolation Plan for `{t_label}` ({t_node.kind or t_node.type})\n"
+            f"- **Upstream Block Valves:** {len(up_iso)} found\n"
+            f"- **Downstream Block Valves:** {len(dn_iso)} found\n"
+            "- Close & lock/tag these boundary valves before maintenance."
+        )
+        return {
+            "mode": "target",
+            "intent": intent,
+            "target": {"id": t_node.id, "label": t_label, "type": t_node.type, "kind": t_node.kind or t_node.type},
+            "answer": ans,
+            "critical_instruments": [],
+            "critical_equipment": [],
+            "isolation_valves": iso_valves,
+        }
+
+    if intent == "hazop":
+        up_iso = ", ".join(f"`{v['label']}`" for v in iso_valves if v["direction"] == "upstream") or "None found"
+        relief_list = [x for x in eq_list if x["kind"] == "relief_valve"]
+        relief_tags = ", ".join(f"`{x['label']}`" for x in relief_list)
+        lines_md = [
+            f"### HAZOP Deviation Study for `{t_label}` ({t_node.kind or t_node.type})",
+            f"- **NO / LESS FLOW:** Blockage or upstream isolation impacts **{len(down_map)} downstream node(s)**. Upstream isolation: {up_iso}.",
+            f"- **MORE FLOW / HIGH PRESSURE:** {'Safeguarded by relief device(s): ' + relief_tags if has_relief else '⚠ **GAP:** No `relief_valve` / PSV found on connected flow path—verify overpressure protection.'}",
+            f"- **LOSS OF MEASUREMENT / CONTROL:** {len(connected_inst)} connected instrument(s) (`{connected_inst[0]['label']}` closest)." if connected_inst else "- **LOSS OF MEASUREMENT / CONTROL:** ⚠ **GAP:** No direct or flow-connected instruments within 4 hops.",
+        ]
+        return {
+            "mode": "target",
+            "intent": intent,
+            "target": {"id": t_node.id, "label": t_label, "type": t_node.type, "kind": t_node.kind or t_node.type},
+            "answer": "\n".join(lines_md),
+            "critical_instruments": connected_inst[:5],
+            "critical_equipment": relief_list or eq_list[:4],
+            "isolation_valves": [],
+        }
+
+    # Default: "criticality"
     lines_md = [
-        f"### Criticality & HAZOP Brief for `{t_label}` ({t_node.kind or t_node.type})",
+        f"### Criticality Brief for `{t_label}` ({t_node.kind or t_node.type})",
         f"- **Flow Reachability:** {len(up_map)} upstream nodes, {len(down_map)} downstream nodes",
-        f"- **Critical Measuring Devices:** {len(inst_list)} identified",
-        f"- **Critical Equipment / Safety Valves:** {len(eq_list)} identified",
-        f"- **LOTO Isolation Points:** {len(iso_valves)} nearest block/isolation valves",
+        f"- **Connected Measuring Devices:** {len(connected_inst)} within 4 flow hops",
+        f"- **Critical Equipment / Safety Valves:** {len(eq_list)} on connected flow paths",
     ]
-    if not inst_list:
-        lines_md.append("- *Note:* No direct `MEASURES` or nearby flow instruments are linked within 4 hops—check for unmonitored blind spots during HAZOP.")
-    if not any(x["kind"] == "relief_valve" for x in eq_list):
-        lines_md.append("- *HAZOP Tip:* Verify overpressure protection (`relief_valve` / PSV) if this component can block or dead-head flow.")
+    if not connected_inst:
+        lines_md.append("- *Blind Spot:* No instruments directly measure or monitor this flow path within 4 hops.")
 
     return {
         "mode": "target",
+        "intent": intent,
         "target": {"id": t_node.id, "label": t_label, "type": t_node.type, "kind": t_node.kind or t_node.type},
         "answer": "\n".join(lines_md),
-        "critical_instruments": inst_list,
+        "critical_instruments": connected_inst[:8],
         "critical_equipment": eq_list,
-        "isolation_valves": iso_valves,
-        "upstream_count": len(up_map),
-        "downstream_count": len(down_map),
+        "isolation_valves": [],
     }
 
 
@@ -499,6 +854,13 @@ def make_handler(work_root: Path):
                     self.send_header("Content-Length", str(len(html)))
                     self.end_headers()
                     self.wfile.write(html)
+                elif parsed.path == "/healthz":
+                    self._send_json({"status": "ok", "projects": len(_list_projects(work_root))})
+                elif parsed.path == "/api/audit":
+                    name = _safe_slug(qs.get("name", [""])[0])
+                    apath = work_root / name / "kg" / "audit_log.jsonl"
+                    entries = [json.loads(line) for line in apath.read_text(encoding="utf-8").splitlines() if line.strip()] if apath.exists() else []
+                    self._send_json({"audit": list(reversed(entries[-100:]))})
                 elif parsed.path == "/api/projects":
                     self._send_json({"projects": _list_projects(work_root)})
                 elif parsed.path == "/api/project":
@@ -518,6 +880,39 @@ def make_handler(work_root: Path):
                         export_graphml(Graph.load(gpath), target)
                         data = target.read_bytes()
                         fname = f"{name}.graphml"
+                        ctype = "application/xml; charset=utf-8"
+                    elif fmt == "csv":
+                        import csv
+                        import io
+
+                        g = Graph.load(gpath)
+                        buf = io.StringIO()
+                        writer = csv.writer(buf)
+                        writer.writerow(["ID", "Tag", "Type", "Kind", "DEXPI_Class", "Sheets", "Upstream_Connections", "Downstream_Connections", "Measured_By", "Confidence"])
+                        for nid, n in sorted(g.nodes.items()):
+                            if n.type in ("Plant", "Sheet"):
+                                continue
+                            up = [e.source for e in g.inn.get(nid, []) if e.type == "FLOWS_TO"]
+                            down = [e.target for e in g.out.get(nid, []) if e.type == "FLOWS_TO"]
+                            meas = [e.source for e in g.inn.get(nid, []) if e.type == "MEASURES"]
+                            writer.writerow([
+                                nid,
+                                n.tag or "",
+                                n.type,
+                                n.kind or "",
+                                n.dexpi_class or "",
+                                ";".join(n.sheets),
+                                ";".join(up),
+                                ";".join(down),
+                                ";".join(meas),
+                                n.confidence if n.confidence is not None else "",
+                            ])
+                        data = buf.getvalue().encode("utf-8")
+                        fname = f"{name}_schedule.csv"
+                        ctype = "text/csv; charset=utf-8"
+                    elif fmt == "dexpi":
+                        data = _export_dexpi_xml(Graph.load(gpath))
+                        fname = f"{name}.dexpi.xml"
                         ctype = "application/xml; charset=utf-8"
                     else:
                         data = gpath.read_bytes()
@@ -544,28 +939,67 @@ def make_handler(work_root: Path):
                         return
                     res = _build_from_dxfs(work_root / "sample-plant", [SAMPLE_DXF], "Sample Plant (DXF)")
                     self._send_json(res)
-                elif parsed.path == "/api/upload-dxf":
-                    plant_name = str(body.get("plant_name") or "DXF Plant").strip()
+                elif parsed.path in ("/api/upload-dxf", "/api/upload"):
+                    plant_name = str(body.get("plant_name") or "P&ID Plant").strip()
                     files = body.get("files", [])
                     if not files:
-                        self._send_json({"error": "No .dxf files provided"}, 400)
+                        self._send_json({"error": "No files provided"}, 400)
                         return
                     work_dir = work_root / _safe_slug(plant_name)
                     input_dir = work_dir / "input"
                     input_dir.mkdir(parents=True, exist_ok=True)
                     dxf_paths: list[Path] = []
+                    json_pages: list[Any] = []
                     for item in files:
                         fname = Path(str(item["name"])).name
-                        if not fname.lower().endswith(".dxf"):
-                            raise ValueError(f"Unsupported file '{fname}': only .dxf is supported in Studio")
+                        low = fname.lower()
                         raw = base64.b64decode(item["content_base64"])
                         dest = input_dir / fname
                         dest.write_bytes(raw)
-                        dxf_paths.append(dest)
-                    res = _build_from_dxfs(work_dir, dxf_paths, plant_name)
+                        if low.endswith(".dxf"):
+                            dxf_paths.append(dest)
+                        elif low.endswith(".pdf"):
+                            json_pages.extend(_extract_pdf_pages(dest, start_page=len(json_pages) + 1))
+                        elif low.endswith(".json"):
+                            from pidkg.models import PageExtraction
+
+                            parsed_json = json.loads(raw.decode("utf-8"))
+                            if isinstance(parsed_json, dict) and "nodes" in parsed_json and "edges" in parsed_json:
+                                # Direct KnowledgeGraph JSON import
+                                out = work_dir / "kg"
+                                out.mkdir(parents=True, exist_ok=True)
+                                (out / "graph.json").write_text(json.dumps(parsed_json, indent=1), encoding="utf-8")
+                                kg = Graph.load(out / "graph.json")
+                                write_duckdb(kg, out / "graph.duckdb")
+                                (out / "summary.md").write_text(write_summary(kg), encoding="utf-8")
+                                (work_dir / "manifest.json").write_text(json.dumps({"plant_name": plant_name, "source_type": "json"}, indent=2), encoding="utf-8")
+                                self._send_json({"project": work_dir.name, "stats": parsed_json.get("stats", {})})
+                                return
+                            json_pages.append(PageExtraction.model_validate(parsed_json))
+                        else:
+                            raise ValueError(f"Unsupported file '{fname}': upload .dxf, .pdf, or .json")
+                    if dxf_paths and not json_pages:
+                        res = _build_from_dxfs(work_dir, dxf_paths, plant_name)
+                    else:
+                        for idx, dxf_path in enumerate(dxf_paths, start=len(json_pages) + 1):
+                            json_pages.append(extract_dxf_page(dxf_path, page=idx))
+                        kg = build_graph(json_pages, _safe_slug(plant_name), plant_name, ", ".join(Path(f["name"]).name for f in files))
+                        kg.issues.extend(run_qa(kg, work_dir))
+                        out = work_dir / "kg"
+                        out.mkdir(parents=True, exist_ok=True)
+                        (out / "graph.json").write_text(kg.model_dump_json(indent=1, exclude_none=True), encoding="utf-8")
+                        write_duckdb(kg, out / "graph.duckdb")
+                        (out / "summary.md").write_text(write_summary(kg), encoding="utf-8")
+                        write_report(kg, kg.issues, out / "qa_report.md", work_dir)
+                        (work_dir / "manifest.json").write_text(json.dumps({"plant_name": plant_name, "source_type": "json"}, indent=2), encoding="utf-8")
+                        res = {"project": work_dir.name, "stats": kg.stats}
                     self._send_json(res)
                 elif parsed.path == "/api/query":
                     self._send_json(_run_query(work_root, body))
+                elif parsed.path == "/api/edit":
+                    self._send_json(_apply_graph_edit(work_root, body))
+                elif parsed.path == "/api/diff":
+                    self._send_json(_diff_projects(work_root, body))
                 elif parsed.path == "/api/assistant":
                     self._send_json(_run_assistant(work_root, body))
                 elif parsed.path == "/api/qa-verify":
@@ -583,6 +1017,7 @@ def make_handler(work_root: Path):
                     else:
                         data.pop(key, None)
                     vpath.write_text(json.dumps(data, indent=2), encoding="utf-8")
+                    _append_audit(work_root / name / "kg", "qa_verify", {"key": key, "verified": verified})
                     self._send_json({"qa_verified": data})
                 else:
                     self._send_json({"error": "Not found"}, 404)
