@@ -115,7 +115,16 @@ def _load_project_payload(work_root: Path, name: str) -> dict[str, Any]:
     summary = (kg_dir / "summary.md").read_text(encoding="utf-8") if (kg_dir / "summary.md").exists() else ""
     qa_report = (kg_dir / "qa_report.md").read_text(encoding="utf-8") if (kg_dir / "qa_report.md").exists() else ""
     manifest = json.loads((pdir / "manifest.json").read_text(encoding="utf-8")) if (pdir / "manifest.json").exists() else {}
-    return {"id": pdir.name, "graph": graph, "summary": summary, "qa_report": qa_report, "manifest": manifest}
+    vpath = kg_dir / "qa_verified.json"
+    qa_verified = json.loads(vpath.read_text(encoding="utf-8")) if vpath.exists() else {}
+    return {
+        "id": pdir.name,
+        "graph": graph,
+        "summary": summary,
+        "qa_report": qa_report,
+        "manifest": manifest,
+        "qa_verified": qa_verified,
+    }
 
 
 def _run_query(work_root: Path, body: dict[str, Any]) -> dict[str, Any]:
@@ -559,6 +568,22 @@ def make_handler(work_root: Path):
                     self._send_json(_run_query(work_root, body))
                 elif parsed.path == "/api/assistant":
                     self._send_json(_run_assistant(work_root, body))
+                elif parsed.path == "/api/qa-verify":
+                    name = _safe_slug(str(body.get("project", "")))
+                    key = str(body.get("key", "")).strip()
+                    verified = bool(body.get("verified", True))
+                    if not key:
+                        raise ValueError("Missing QA issue key")
+                    vpath = work_root / name / "kg" / "qa_verified.json"
+                    data = json.loads(vpath.read_text(encoding="utf-8")) if vpath.exists() else {}
+                    if verified:
+                        from datetime import datetime, timezone
+
+                        data[key] = {"verified": True, "verified_at": datetime.now(timezone.utc).isoformat()}
+                    else:
+                        data.pop(key, None)
+                    vpath.write_text(json.dumps(data, indent=2), encoding="utf-8")
+                    self._send_json({"qa_verified": data})
                 else:
                     self._send_json({"error": "Not found"}, 404)
             except Exception as exc:

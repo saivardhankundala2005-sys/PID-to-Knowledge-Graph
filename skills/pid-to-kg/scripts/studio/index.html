@@ -239,6 +239,21 @@
       font-family: var(--mono); font-size: 11px; cursor: pointer; color: var(--text);
     }
     .path-node:hover { border-color: var(--accent); color: var(--accent); }
+    .qa-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 8px;
+      padding: 8px 10px; margin-bottom: 10px; font-size: 11.5px;
+    }
+    .qa-verify-btn {
+      padding: 3px 8px; font-size: 10.5px; border-radius: 5px;
+      background: var(--bg-elevated); border: 1px solid var(--border-strong); color: var(--text-muted);
+      white-space: nowrap;
+    }
+    .qa-verify-btn.verified {
+      background: rgba(34, 197, 94, 0.16); border-color: rgba(34, 197, 94, 0.45); color: #4ade80;
+    }
+    tr.qa-row-verified td { opacity: 0.52; }
+    tr.qa-row-verified td:last-child { opacity: 1; }
 
     /* Modal for DXF Upload */
     .modal-backdrop {
@@ -317,11 +332,11 @@
 
       <svg id="graphSvg">
         <defs>
-          <marker id="arrow" viewBox="0 0 10 10" refX="19" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-            <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569" />
+          <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
+            <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#64748b" />
           </marker>
-          <marker id="arrow-hi" viewBox="0 0 10 10" refX="19" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-            <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8" />
+          <marker id="arrow-hi" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse">
+            <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#38bdf8" />
           </marker>
         </defs>
         <g id="viewport">
@@ -510,7 +525,7 @@
       }
 
       $("summaryView").innerHTML = data.summary ? renderMarkdown(data.summary) : "<p>No summary.md</p>";
-      $("qaView").innerHTML = data.qa_report ? renderMarkdown(data.qa_report) : "<p>No qa_report.md</p>";
+      renderQaReport();
 
       renderFilters(byType);
       computePositions();
@@ -658,18 +673,38 @@
         });
       }
 
+      const byId = Object.fromEntries(nodes.map((n) => [n.id, n]));
+      function _boundaryPoint(center, toward, node) {
+        const dx = toward.x - center.x;
+        const dy = toward.y - center.y;
+        const d = Math.hypot(dx, dy);
+        if (!d || !node) return center;
+        if (node.type === "Instrument" || node.type === "Loop" || node.type === "ControlLoop") {
+          const r = (node.type === "Loop" || node.type === "ControlLoop" ? 20 : 17) + 2;
+          return { x: center.x + (dx / d) * Math.min(r, d * 0.45), y: center.y + (dy / d) * Math.min(r, d * 0.45) };
+        }
+        const { w, h } = _nodeBox(node);
+        const hw = w / 2 + 2;
+        const hh = h / 2 + 2;
+        const scale = 1 / Math.max(Math.abs(dx) / hw, Math.abs(dy) / hh);
+        const t = Math.min(scale, 0.45);
+        return { x: center.x + dx * t, y: center.y + dy * t };
+      }
+
       const edgesLayer = $("edgesLayer");
       edgesLayer.innerHTML = "";
       edges.forEach((e) => {
         const a = state.positions[e.source];
         const b = state.positions[e.target];
         if (!a || !b) return;
+        const p1 = _boundaryPoint(a, b, byId[e.source]);
+        const p2 = _boundaryPoint(b, a, byId[e.target]);
         const hi = sel && (e.source === sel || e.target === sel);
         const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
-        line.setAttribute("x1", a.x);
-        line.setAttribute("y1", a.y);
-        line.setAttribute("x2", b.x);
-        line.setAttribute("y2", b.y);
+        line.setAttribute("x1", p1.x);
+        line.setAttribute("y1", p1.y);
+        line.setAttribute("x2", p2.x);
+        line.setAttribute("y2", p2.y);
         const isSig = e.type === "SIGNAL_TO" || e.type === "SIGNALS_TO";
         const isMeas = e.type === "MEASURES";
         const strokeColor = hi ? "#38bdf8" : isSig ? "#c084fc" : isMeas ? "#34d399" : "#64748b";
@@ -858,6 +893,98 @@
         i++;
       }
       return out.join("");
+    }
+
+    function _getQaVerifiedMap() {
+      const pid = state.project?.id || "";
+      let local = {};
+      try { local = JSON.parse(localStorage.getItem(`qa_verified_${pid}`) || "{}"); } catch (_) {}
+      return { ...(state.project?.qa_verified || {}), ...local };
+    }
+
+    async function toggleQaVerify(encodedKey) {
+      if (!state.project) return;
+      const key = decodeURIComponent(encodedKey);
+      const map = _getQaVerifiedMap();
+      const next = !(map[key] && map[key].verified);
+      if (next) map[key] = { verified: true };
+      else delete map[key];
+      try { localStorage.setItem(`qa_verified_${state.project.id}`, JSON.stringify(map)); } catch (_) {}
+      state.project.qa_verified = map;
+      renderQaReport();
+      try {
+        const res = await api("/api/qa-verify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ project: state.project.id, key, verified: next }),
+        });
+        if (res.qa_verified) {
+          state.project.qa_verified = res.qa_verified;
+          try { localStorage.setItem(`qa_verified_${state.project.id}`, JSON.stringify(res.qa_verified)); } catch (_) {}
+          renderQaReport();
+        }
+      } catch (_) {}
+    }
+
+    function renderQaReport() {
+      const el = $("qaView");
+      const md = state.project?.qa_report || "";
+      if (!md) {
+        el.innerHTML = "<p>No qa_report.md</p>";
+        return;
+      }
+      el.innerHTML = renderMarkdown(md);
+      const verifiedMap = _getQaVerifiedMap();
+      const nodeIds = new Set((state.project?.graph?.nodes || []).map((n) => n.id));
+      let totalWarnings = 0;
+      let verifiedWarnings = 0;
+
+      el.querySelectorAll("table.rich-table").forEach((tbl) => {
+        const headers = Array.from(tbl.querySelectorAll("thead th")).map((th) => th.textContent.trim().toLowerCase());
+        const sevIdx = headers.indexOf("severity");
+        const codeIdx = headers.indexOf("code");
+        const itemIdx = headers.indexOf("item");
+        if (sevIdx === -1 || codeIdx === -1 || itemIdx === -1) return;
+
+        const th = document.createElement("th");
+        th.textContent = "Verify";
+        tbl.querySelector("thead tr").appendChild(th);
+
+        tbl.querySelectorAll("tbody tr").forEach((tr) => {
+          const cells = Array.from(tr.querySelectorAll("td"));
+          const sev = (cells[sevIdx]?.textContent || "").trim().toLowerCase();
+          const code = (cells[codeIdx]?.textContent || "").trim();
+          const item = (cells[itemIdx]?.textContent || "").trim();
+          const key = `${sev}|${code}|${item}`;
+          const isVer = Boolean(verifiedMap[key]?.verified);
+
+          if (sev === "warning") {
+            totalWarnings++;
+            if (isVer) verifiedWarnings++;
+          }
+          if (isVer) tr.classList.add("qa-row-verified");
+
+          if (item && nodeIds.has(item)) {
+            cells[itemIdx].style.cursor = "pointer";
+            cells[itemIdx].style.color = "var(--accent)";
+            cells[itemIdx].title = "Click to highlight on P&ID";
+            cells[itemIdx].onclick = () => selectNode(item);
+          }
+
+          const td = document.createElement("td");
+          const btn = document.createElement("button");
+          btn.className = "qa-verify-btn" + (isVer ? " verified" : "");
+          btn.textContent = isVer ? "✓ Verified" : "Mark Verified";
+          btn.onclick = () => toggleQaVerify(encodeURIComponent(key));
+          td.appendChild(btn);
+          tr.appendChild(td);
+        });
+      });
+
+      const bar = document.createElement("div");
+      bar.className = "qa-bar";
+      bar.innerHTML = `<span><strong>Warning Verification:</strong> ${verifiedWarnings} / ${totalWarnings} warnings verified</span>`;
+      el.prepend(bar);
     }
 
     async function quickTrace(action, id) {
@@ -1103,6 +1230,14 @@
     function applyTransform() {
       const { x, y, k } = state.transform;
       $("viewport").setAttribute("transform", `translate(${x}, ${y}) scale(${k})`);
+      const arrowSize = Math.max(7, Math.min(36, 10 / Math.max(k, 0.1)));
+      for (const mid of ["arrow", "arrow-hi"]) {
+        const m = $(mid);
+        if (m) {
+          m.setAttribute("markerWidth", arrowSize.toFixed(1));
+          m.setAttribute("markerHeight", arrowSize.toFixed(1));
+        }
+      }
     }
     function zoomAt(clientX, clientY, factor) {
       const svg = $("graphSvg").getBoundingClientRect();
