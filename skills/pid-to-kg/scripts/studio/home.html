@@ -1,0 +1,1206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Emerson P&amp;ID Intelligence — P&amp;ID Knowledge Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #f8f7f3;
+      --surface: #ffffff;
+      --surface-muted: #f2f0ea;
+      --navy: #0b1523;
+      --navy-soft: #162235;
+      --teal: #0f766e;
+      --teal-bright: #14b8a6;
+      --teal-tint: #eef7f6;
+      --ink: #141b24;
+      --ink-muted: #525d6b;
+      --border: #e3e0d7;
+      --border-strong: #cfc9bc;
+      --shadow-sm: 0 1px 2px rgba(11, 21, 35, 0.04);
+      --shadow-md: 0 10px 30px rgba(11, 21, 35, 0.06);
+      --radius: 6px;
+      --max-w: 1200px;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+    body {
+      background: var(--bg);
+      color: var(--ink);
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      font-size: 15px;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a { color: inherit; text-decoration: none; }
+
+    .container {
+      max-width: var(--max-w);
+      margin: 0 auto;
+      padding: 0 28px;
+    }
+
+    /* Editorial Typography */
+    h1, h2, .editorial {
+      font-family: 'Instrument Serif', Georgia, serif;
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.06;
+      color: var(--navy);
+    }
+    h1 em, h2 em, .editorial em {
+      font-style: italic;
+      color: var(--teal);
+    }
+    .mono {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 12px;
+    }
+
+    /* Navigation */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(248, 247, 243, 0.92);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 68px;
+      gap: 24px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 600;
+      font-size: 15px;
+      color: var(--navy);
+      white-space: nowrap;
+    }
+    .brand-mark {
+      width: 28px;
+      height: 28px;
+      border-radius: 5px;
+      background: var(--navy);
+      color: #fff;
+      display: grid;
+      place-items: center;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 12px;
+      font-weight: 500;
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 26px;
+      list-style: none;
+    }
+    .nav-links li { position: relative; }
+    .nav-links a, .nav-drop-btn {
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--ink-muted);
+      background: none;
+      border: none;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 8px 0;
+      transition: color 0.15s ease;
+    }
+    .nav-links a:hover, .nav-drop-btn:hover { color: var(--navy); }
+
+    .dropdown-menu {
+      position: absolute;
+      top: 100%;
+      left: 0;
+      min-width: 220px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow-md);
+      padding: 8px;
+      display: none;
+      z-index: 60;
+    }
+    .nav-item:hover .dropdown-menu,
+    .nav-item:focus-within .dropdown-menu { display: block; }
+    .dropdown-menu a {
+      display: block;
+      padding: 8px 12px;
+      border-radius: 4px;
+      font-size: 13px;
+      color: var(--ink);
+    }
+    .dropdown-menu a:hover {
+      background: var(--teal-tint);
+      color: var(--teal);
+    }
+
+    .nav-actions {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 10px 18px;
+      border-radius: var(--radius);
+      font-size: 13.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.18s ease;
+      border: 1px solid transparent;
+      white-space: nowrap;
+    }
+    .btn-primary {
+      background: var(--navy);
+      color: #ffffff;
+    }
+    .btn-primary:hover {
+      background: var(--navy-soft);
+      transform: translateY(-1px);
+    }
+    .btn-secondary {
+      background: var(--surface);
+      color: var(--navy);
+      border-color: var(--border-strong);
+    }
+    .btn-secondary:hover {
+      border-color: var(--navy);
+      background: var(--surface-muted);
+    }
+    .btn-teal {
+      background: var(--teal);
+      color: #ffffff;
+    }
+    .btn-teal:hover {
+      background: #0d645d;
+      transform: translateY(-1px);
+    }
+
+    /* Hero */
+    .hero {
+      padding: 72px 0 84px;
+      border-bottom: 1px solid var(--border);
+    }
+    .hero-grid {
+      display: grid;
+      grid-template-columns: 1.02fr 1.18fr;
+      gap: 48px;
+      align-items: center;
+    }
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--teal);
+      margin-bottom: 20px;
+    }
+    .eyebrow-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--teal);
+    }
+    .hero h1 {
+      font-size: clamp(46px, 5.2vw, 68px);
+      margin-bottom: 22px;
+    }
+    .hero-sub {
+      font-size: 16.5px;
+      color: var(--ink-muted);
+      max-width: 520px;
+      margin-bottom: 30px;
+      line-height: 1.65;
+    }
+    .hero-ctas {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    /* Studio Preview Frame */
+    .studio-frame {
+      background: var(--navy);
+      border: 1px solid #1e293b;
+      border-radius: 8px;
+      overflow: hidden;
+      box-shadow: 0 24px 60px rgba(11, 21, 35, 0.16);
+    }
+    .studio-chrome {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 14px;
+      background: #0f1b2d;
+      border-bottom: 1px solid #1e293b;
+      color: #94a3b8;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11.5px;
+    }
+    .chrome-dots {
+      display: flex;
+      gap: 6px;
+    }
+    .chrome-dots span {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: #334155;
+    }
+    .studio-iframe-wrap {
+      position: relative;
+      width: 100%;
+      height: 410px;
+      background: #0b1523;
+    }
+    .studio-iframe-wrap iframe {
+      width: 100%;
+      height: 100%;
+      border: 0;
+      display: block;
+    }
+
+    /* Section Base */
+    section {
+      padding: 88px 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .section-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 24px;
+      margin-bottom: 44px;
+      flex-wrap: wrap;
+    }
+    .section-head h2 {
+      font-size: clamp(36px, 4vw, 52px);
+      max-width: 620px;
+    }
+    .section-head p {
+      max-width: 380px;
+      color: var(--ink-muted);
+      font-size: 14.5px;
+    }
+
+    /* Features Grid */
+    .features-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 1px;
+      background: var(--border);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+    .feature-card {
+      background: var(--surface);
+      padding: 28px 24px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 18px;
+      transition: background 0.2s ease;
+    }
+    .feature-card:hover {
+      background: #fdfcf9;
+    }
+    .feature-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 6px;
+      background: var(--teal-tint);
+      color: var(--teal);
+      display: grid;
+      place-items: center;
+      border: 1px solid #cce7e4;
+    }
+    .feature-card h3 {
+      font-size: 16px;
+      font-weight: 600;
+      color: var(--navy);
+      margin-bottom: 8px;
+    }
+    .feature-card p {
+      font-size: 13.5px;
+      color: var(--ink-muted);
+      line-height: 1.55;
+    }
+    .feature-link {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--teal);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .feature-card:hover .feature-link {
+      text-decoration: underline;
+    }
+
+    /* Plant Overview */
+    .metrics-bar {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 16px;
+      margin-bottom: 28px;
+    }
+    .metric-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px 22px;
+    }
+    .metric-label {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--ink-muted);
+      margin-bottom: 6px;
+    }
+    .metric-value {
+      font-family: 'Instrument Serif', Georgia, serif;
+      font-size: 36px;
+      color: var(--navy);
+      line-height: 1;
+    }
+
+    .plants-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 20px;
+    }
+    .plant-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 18px;
+      transition: border-color 0.2s ease, transform 0.2s ease;
+    }
+    .plant-card:hover {
+      border-color: var(--teal);
+      transform: translateY(-2px);
+    }
+    .plant-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+    }
+    .plant-badge {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      padding: 3px 8px;
+      border-radius: 4px;
+      background: var(--teal-tint);
+      color: var(--teal);
+      border: 1px solid #cce7e4;
+      text-transform: uppercase;
+    }
+    .plant-stats {
+      display: flex;
+      gap: 16px;
+      font-size: 12.5px;
+      color: var(--ink-muted);
+      border-top: 1px solid var(--border);
+      padding-top: 14px;
+    }
+
+    /* How It Works */
+    .steps-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 24px;
+      position: relative;
+    }
+    .step-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 28px;
+    }
+    .step-num {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 12px;
+      color: var(--teal);
+      margin-bottom: 14px;
+      display: block;
+    }
+    .step-card h3 {
+      font-size: 20px;
+      font-weight: 600;
+      color: var(--navy);
+      margin-bottom: 10px;
+    }
+    .step-card p {
+      font-size: 14px;
+      color: var(--ink-muted);
+    }
+
+    /* Showcase */
+    .showcase-grid {
+      display: grid;
+      grid-template-columns: 0.9fr 1.3fr;
+      gap: 44px;
+      align-items: center;
+    }
+    .showcase-list {
+      list-style: none;
+      margin: 22px 0 28px;
+      display: grid;
+      gap: 10px;
+    }
+    .showcase-list li {
+      font-size: 14px;
+      color: var(--ink-muted);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .showcase-list li::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--teal);
+      flex-shrink: 0;
+    }
+
+    /* Final CTA */
+    .cta-dark {
+      background: var(--navy);
+      color: #ffffff;
+      text-align: center;
+      padding: 96px 0;
+      border-bottom: none;
+    }
+    .cta-dark h2 {
+      color: #ffffff;
+      font-size: clamp(40px, 4.8vw, 60px);
+      max-width: 720px;
+      margin: 0 auto 18px;
+    }
+    .cta-dark h2 em {
+      color: var(--teal-bright);
+    }
+    .cta-dark p {
+      color: #94a3b8;
+      max-width: 520px;
+      margin: 0 auto 30px;
+      font-size: 15.5px;
+    }
+
+    /* Footer */
+    footer {
+      background: var(--bg);
+      padding: 56px 0 36px;
+      border-top: 1px solid var(--border);
+    }
+    .footer-grid {
+      display: grid;
+      grid-template-columns: 1.5fr 1fr 1fr 1fr;
+      gap: 32px;
+      margin-bottom: 40px;
+    }
+    .footer-col h4 {
+      font-size: 12px;
+      font-family: 'JetBrains Mono', monospace;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--navy);
+      margin-bottom: 14px;
+    }
+    .footer-col ul {
+      list-style: none;
+      display: grid;
+      gap: 8px;
+    }
+    .footer-col a {
+      font-size: 13.5px;
+      color: var(--ink-muted);
+    }
+    .footer-col a:hover { color: var(--teal); }
+    .footer-bottom {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding-top: 24px;
+      border-top: 1px solid var(--border);
+      font-size: 12.5px;
+      color: var(--ink-muted);
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    @media (max-width: 1024px) {
+      .hero-grid, .showcase-grid { grid-template-columns: 1fr; }
+      .features-grid { grid-template-columns: repeat(2, 1fr); }
+      .plants-grid, .steps-grid, .metrics-bar { grid-template-columns: 1fr 1fr; }
+      .footer-grid { grid-template-columns: 1fr 1fr; }
+    }
+    @media (max-width: 680px) {
+      .nav-links { display: none; }
+      .features-grid, .plants-grid, .steps-grid, .metrics-bar, .footer-grid {
+        grid-template-columns: 1fr;
+      }
+      .studio-iframe-wrap { height: 300px; }
+    }
+  </style>
+</head>
+<body id="top">
+
+  <header>
+    <div class="container nav-inner">
+      <a href="#top" class="brand">
+        <span class="brand-mark">P&amp;ID</span>
+        <span>Emerson P&amp;ID Intelligence</span>
+      </a>
+
+      <ul class="nav-links">
+        <li><a href="#top">Home</a></li>
+        <li class="nav-item">
+          <button class="nav-drop-btn" type="button">Platform &#9662;</button>
+          <div class="dropdown-menu">
+            <a href="/studio">P&amp;ID Knowledge Studio</a>
+            <a href="#plants">Plant Overview</a>
+            <a href="#workspace">Engineering Workspace</a>
+          </div>
+        </li>
+        <li><a href="#features">Features</a></li>
+        <li class="nav-item">
+          <button class="nav-drop-btn" type="button">Solutions &#9662;</button>
+          <div class="dropdown-menu">
+            <a href="#how-it-works">How It Works</a>
+            <a href="/studio">HAZOP &amp; LOTO Assistant</a>
+            <a href="/studio">MOC Diff &amp; QA Report</a>
+          </div>
+        </li>
+        <li><a href="#how-it-works">Documentation</a></li>
+        <li><a href="#footer">About</a></li>
+      </ul>
+
+      <div class="nav-actions">
+        <a href="/studio" class="btn btn-primary">Open Workspace</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- Hero -->
+    <section class="hero">
+      <div class="container hero-grid">
+        <div>
+          <div class="eyebrow"><span class="eyebrow-dot"></span> P&amp;ID Knowledge Graph Platform</div>
+          <h1>P&amp;ID intelligence, <em>built for the plant.</em></h1>
+          <p class="hero-sub">
+            Transform engineering drawings into interactive knowledge graphs. Explore equipment relationships, understand process connectivity and investigate plant information through an intelligent engineering workspace.
+          </p>
+          <div class="hero-ctas">
+            <a href="#features" class="btn btn-secondary">Explore the Platform</a>
+            <a href="/studio" class="btn btn-primary">Open P&amp;ID Studio &rarr;</a>
+          </div>
+        </div>
+
+        <div class="hero-graph-card" style="background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow-md); overflow: hidden;">
+          <div style="display: flex; align-items: center; justify-content: space-between; padding: 12px 18px; border-bottom: 1px solid var(--border); background: #fdfcf9;">
+            <span class="mono" style="color: var(--navy); font-weight: 500;">PROCESS KNOWLEDGE GRAPH &middot; LIVE FLOW</span>
+            <span class="mono" style="color: var(--teal); display: inline-flex; align-items: center; gap: 6px;">
+              <span style="width: 7px; height: 7px; border-radius: 50%; background: var(--teal); display: inline-block;"></span>
+              ISA-5.1 / DEXPI
+            </span>
+          </div>
+
+          <div style="position: relative; background: radial-gradient(#e3e0d7 1px, transparent 1px); background-size: 20px 20px; padding: 18px;">
+            <svg viewBox="0 0 600 320" width="100%" height="300" style="display: block; overflow: visible;">
+              <defs>
+                <marker id="arrow-flow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#0b1523" />
+                </marker>
+                <marker id="arrow-sig" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#0f766e" />
+                </marker>
+              </defs>
+
+              <!-- Process Flow Pipes -->
+              <path id="pipe-1" d="M 105 185 L 185 185" stroke="#0b1523" stroke-width="2.2" fill="none" marker-end="url(#arrow-flow)" />
+              <path id="pipe-2" d="M 245 185 L 340 185" stroke="#0b1523" stroke-width="2.2" fill="none" marker-end="url(#arrow-flow)" />
+              <path id="pipe-3" d="M 400 185 L 490 185" stroke="#0b1523" stroke-width="2.2" fill="none" marker-end="url(#arrow-flow)" />
+
+              <!-- Animated Flow Pulses -->
+              <circle r="4" fill="#0f766e">
+                <animateMotion dur="2.2s" repeatCount="indefinite" path="M 105 185 L 185 185" />
+              </circle>
+              <circle r="4" fill="#0f766e">
+                <animateMotion dur="2.2s" begin="0.6s" repeatCount="indefinite" path="M 245 185 L 340 185" />
+              </circle>
+              <circle r="4" fill="#0f766e">
+                <animateMotion dur="2.2s" begin="1.2s" repeatCount="indefinite" path="M 400 185 L 490 185" />
+              </circle>
+
+              <!-- Control Signal Lines -->
+              <path d="M 292 185 L 292 105" stroke="#0f766e" stroke-width="1.6" stroke-dasharray="4 4" fill="none" />
+              <path d="M 318 80 L 365 80" stroke="#0f766e" stroke-width="1.6" stroke-dasharray="4 4" fill="none" marker-end="url(#arrow-sig)" />
+              <path d="M 395 105 L 395 160" stroke="#0f766e" stroke-width="1.6" stroke-dasharray="4 4" fill="none" marker-end="url(#arrow-sig)" />
+
+              <!-- TK-101 Tank -->
+              <g class="kg-node" data-label="TK-101 · Feed Surge Tank · Equipment (Vessel)" style="cursor: pointer;">
+                <rect x="40" y="135" width="65" height="95" rx="8" fill="#ffffff" stroke="#0b1523" stroke-width="2" />
+                <line x1="40" y1="158" x2="105" y2="158" stroke="#e3e0d7" stroke-width="1.5" />
+                <text x="72" y="188" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600" fill="#0b1523">TK-101</text>
+                <text x="72" y="204" text-anchor="middle" font-family="Inter, sans-serif" font-size="9.5" fill="#525d6b">Surge Tank</text>
+              </g>
+
+              <!-- P-101 Pump -->
+              <g class="kg-node" data-label="P-101 · Centrifugal Feed Pump · Equipment (Pump)" style="cursor: pointer;">
+                <circle cx="215" cy="185" r="28" fill="#ffffff" stroke="#0b1523" stroke-width="2" />
+                <polygon points="205,173 230,185 205,197" fill="#eef7f6" stroke="#0f766e" stroke-width="1.5" />
+                <text x="215" y="232" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600" fill="#0b1523">P-101</text>
+              </g>
+
+              <!-- FT-101 Flow Transmitter -->
+              <g class="kg-node" data-label="FT-101 · Flow Transmitter · Instrument (MEASURES pipe)" style="cursor: pointer;">
+                <circle cx="292" cy="80" r="24" fill="#eef7f6" stroke="#0f766e" stroke-width="2" />
+                <line x1="268" y1="80" x2="316" y2="80" stroke="#0f766e" stroke-width="1.2" />
+                <text x="292" y="75" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="600" fill="#0f766e">FT</text>
+                <text x="292" y="92" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" fill="#0b1523">101</text>
+              </g>
+
+              <!-- FIC-101 Controller -->
+              <g class="kg-node" data-label="FIC-101 · Flow Indicating Controller · ControlLoop (Loop 101)" style="cursor: pointer;">
+                <rect x="368" y="56" width="54" height="48" rx="4" fill="#0b1523" stroke="#0b1523" stroke-width="2" />
+                <circle cx="395" cy="80" r="19" fill="#0b1523" stroke="#5eead4" stroke-width="1.4" />
+                <text x="395" y="76" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" font-weight="600" fill="#ffffff">FIC</text>
+                <text x="395" y="90" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.5" fill="#5eead4">101</text>
+              </g>
+
+              <!-- FCV-101 Control Valve -->
+              <g class="kg-node" data-label="FCV-101 · Flow Control Valve · Component (ACTUATED BY FIC-101)" style="cursor: pointer;">
+                <polygon points="342,171 370,185 342,199" fill="#ffffff" stroke="#0b1523" stroke-width="2" />
+                <polygon points="398,171 370,185 398,199" fill="#ffffff" stroke="#0b1523" stroke-width="2" />
+                <line x1="370" y1="185" x2="370" y2="162" stroke="#0b1523" stroke-width="2" />
+                <path d="M 356 162 A 14 14 0 0 1 384 162 Z" fill="#eef7f6" stroke="#0f766e" stroke-width="1.8" />
+                <text x="370" y="218" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600" fill="#0b1523">FCV-101</text>
+              </g>
+
+              <!-- E-101 Heat Exchanger -->
+              <g class="kg-node" data-label="E-101 · Shell & Tube Exchanger · Equipment (Downstream)" style="cursor: pointer;">
+                <circle cx="525" cy="185" r="32" fill="#ffffff" stroke="#0b1523" stroke-width="2" />
+                <path d="M 500 185 L 515 173 L 525 197 L 535 173 L 550 185" fill="none" stroke="#0f766e" stroke-width="2" />
+                <text x="525" y="234" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600" fill="#0b1523">E-101</text>
+              </g>
+            </svg>
+          </div>
+
+          <div style="display: flex; align-items: center; justify-content: space-between; padding: 12px 18px; border-top: 1px solid var(--border); background: #fdfcf9; gap: 12px; flex-wrap: wrap;">
+            <span id="kg-inspector-readout" class="mono" style="color: var(--ink-muted);">Hover any node to inspect connectivity &amp; ISA-5.1 role</span>
+            <a href="/studio" class="mono" style="color: var(--teal); font-weight: 600;">Open in Studio &rarr;</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Platform Features -->
+    <section id="features">
+      <div class="container">
+        <div class="section-head">
+          <h2>Explore your drawings. <em>Understand your process.</em></h2>
+          <p>Every capability below is powered directly by the existing P&amp;ID Knowledge Studio engine and DuckDB graph store.</p>
+        </div>
+
+        <div class="features-grid">
+          <a href="/studio" class="feature-card">
+            <div>
+              <div class="feature-icon">
+                <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg>
+              </div>
+              <h3>P&amp;ID Studio</h3>
+              <p>Import and explore P&amp;ID drawings through an interactive engineering workspace.</p>
+            </div>
+            <span class="feature-link">Open Studio &rarr;</span>
+          </a>
+
+          <a href="/studio" class="feature-card">
+            <div>
+              <div class="feature-icon">
+                <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="12" cy="18" r="3"/><path d="M8.5 7.5 11 15.5M15.5 7.5 13 15.5M9 6h6"/></svg>
+              </div>
+              <h3>Interactive Knowledge Graph</h3>
+              <p>Visualize equipment, instruments, valves, pipe segments and their relationships as an interactive graph.</p>
+            </div>
+            <span class="feature-link">Explore Graph &rarr;</span>
+          </a>
+
+          <a href="/studio" class="feature-card">
+            <div>
+              <div class="feature-icon">
+                <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+              </div>
+              <h3>AI Engineering Assistant</h3>
+              <p>Ask questions about equipment criticality, nearest instruments, HAZOP studies, critical assets and LOTO isolation.</p>
+            </div>
+            <span class="feature-link">Open Assistant &rarr;</span>
+          </a>
+
+          <a href="#plants" class="feature-card">
+            <div>
+              <div class="feature-icon">
+                <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M3 7v10a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-6l-2-2H5a2 2 0 0 0-2 2z"/></svg>
+              </div>
+              <h3>Plant Explorer</h3>
+              <p>Explore available assets, equipment categories, instruments, graph layers and tag information.</p>
+            </div>
+            <span class="feature-link">View Plants &rarr;</span>
+          </a>
+
+          <a href="/studio" class="feature-card">
+            <div>
+              <div class="feature-icon">
+                <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+              </div>
+              <h3>Graph Inspector &amp; Query</h3>
+              <p>Select graph nodes, inspect their properties and explore relationships and engineering information.</p>
+            </div>
+            <span class="feature-link">Inspect Nodes &rarr;</span>
+          </a>
+
+          <a href="/studio" class="feature-card">
+            <div>
+              <div class="feature-icon">
+                <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+              </div>
+              <h3>Quality Assurance Report</h3>
+              <p>Access the existing QA reporting functionality to review diagram and graph verification results.</p>
+            </div>
+            <span class="feature-link">Review QA &rarr;</span>
+          </a>
+
+          <a href="/studio" class="feature-card">
+            <div>
+              <div class="feature-icon">
+                <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>
+              </div>
+              <h3>MOC Diff</h3>
+              <p>Use the existing Management of Change comparison functionality to examine differences.</p>
+            </div>
+            <span class="feature-link">Compare Revisions &rarr;</span>
+          </a>
+
+          <a href="/studio" class="feature-card">
+            <div>
+              <div class="feature-icon">
+                <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              </div>
+              <h3>Import &amp; Export</h3>
+              <p>Use the existing P&amp;ID import functionality and supported DXF and GraphML export options.</p>
+            </div>
+            <span class="feature-link">Import / Export &rarr;</span>
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <!-- Plant Overview -->
+    <section id="plants">
+      <div class="container">
+        <div class="section-head">
+          <h2>Available <em>plant</em> workspaces.</h2>
+          <p>Live project inventory read directly from the local workspace (<span class="mono">/api/projects</span>).</p>
+        </div>
+
+        <div class="metrics-bar">
+          <div class="metric-box">
+            <div class="metric-label">Total Plants</div>
+            <div class="metric-value" id="stat-total">&mdash;</div>
+          </div>
+          <div class="metric-box">
+            <div class="metric-label">Active Workspaces</div>
+            <div class="metric-value" id="stat-active">&mdash;</div>
+          </div>
+          <div class="metric-box">
+            <div class="metric-label">Total Graph Nodes</div>
+            <div class="metric-value" id="stat-nodes">&mdash;</div>
+          </div>
+        </div>
+
+        <div id="plants-container" class="plants-grid">
+          <div class="plant-card">
+            <p style="color: var(--ink-muted);">Loading available plants...</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- How It Works -->
+    <section id="how-it-works">
+      <div class="container">
+        <div class="section-head">
+          <h2>Three steps from drawing to <em>connected knowledge.</em></h2>
+          <p>Structured extraction and verification without leaving your local engineering environment.</p>
+        </div>
+
+        <div class="steps-grid">
+          <div class="step-card">
+            <span class="step-num">01 &mdash; IMPORT</span>
+            <h3>Import</h3>
+            <p>Bring your existing P&amp;ID drawing into the workspace.</p>
+          </div>
+          <div class="step-card">
+            <span class="step-num">02 &mdash; EXPLORE</span>
+            <h3>Explore</h3>
+            <p>Visualize the extracted engineering entities and their relationships.</p>
+          </div>
+          <div class="step-card">
+            <span class="step-num">03 &mdash; INVESTIGATE</span>
+            <h3>Investigate</h3>
+            <p>Use the knowledge graph, inspector and available AI-assisted engineering tools to explore plant information.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Engineering Workspace Showcase -->
+    <section id="workspace">
+      <div class="container showcase-grid">
+        <div>
+          <div class="eyebrow"><span class="eyebrow-dot"></span> Engineering Workspace</div>
+          <h2>Your engineering drawings. <em>A more intelligent workspace.</em></h2>
+          <ul class="showcase-list">
+            <li>Interactive process graph with equipment, valves, instruments, and pipe segments</li>
+            <li>Asset explorer and node inspector with ISA-5.1 and DEXPI class metadata</li>
+            <li>AI Engineering Assistant for criticality, HAZOP, and LOTO isolation queries</li>
+            <li>Built-in QA Report, MOC Diff, DuckDB SQL queries, and GraphML/CSV/DEXPI exports</li>
+          </ul>
+          <a href="/studio" class="btn btn-teal">Open Workspace &rarr;</a>
+        </div>
+
+        <div class="studio-frame">
+          <div class="studio-chrome">
+            <div class="chrome-dots"><span></span><span></span><span></span></div>
+            <span>Emerson P&amp;ID Knowledge Studio</span>
+            <a href="/studio" style="color: #5eead4;">Launch Fullscreen &nearr;</a>
+          </div>
+          <div class="studio-iframe-wrap" style="height: 440px;">
+            <iframe src="/studio" title="Engineering Workspace Showcase" loading="lazy"></iframe>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Final Dark Navy CTA -->
+    <section class="cta-dark">
+      <div class="container">
+        <h2>Turn engineering drawings into <em>connected knowledge.</em></h2>
+        <p>Open the P&amp;ID Knowledge Studio to inspect your plant graphs, run upstream/downstream queries, and review QA reports.</p>
+        <a href="/studio" class="btn btn-teal">Explore P&amp;ID Intelligence &rarr;</a>
+      </div>
+    </section>
+  </main>
+
+  <footer id="footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-col">
+          <div class="brand" style="margin-bottom: 12px;">
+            <span class="brand-mark">P&amp;ID</span>
+            <span>Emerson P&amp;ID Intelligence</span>
+          </div>
+          <p style="font-size: 13px; color: var(--ink-muted); max-width: 280px;">
+            Turn P&amp;ID drawings into a process knowledge graph that engineers and LLMs can reason over.
+          </p>
+        </div>
+        <div class="footer-col">
+          <h4>Platform</h4>
+          <ul>
+            <li><a href="/studio">P&amp;ID Studio</a></li>
+            <li><a href="#features">Features</a></li>
+            <li><a href="#plants">Plant Overview</a></li>
+          </ul>
+        </div>
+        <div class="footer-col">
+          <h4>Workflow</h4>
+          <ul>
+            <li><a href="#how-it-works">01 &mdash; Import</a></li>
+            <li><a href="#how-it-works">02 &mdash; Explore</a></li>
+            <li><a href="#how-it-works">03 &mdash; Investigate</a></li>
+          </ul>
+        </div>
+        <div class="footer-col">
+          <h4>Workspace</h4>
+          <ul>
+            <li><a href="/studio">Open Workspace</a></li>
+            <li><a href="/healthz">Server Health</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <span>Emerson P&amp;ID Intelligence &middot; Local Engineering Workspace</span>
+        <span>MIT License</span>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    async function loadPlants() {
+      const container = document.getElementById('plants-container');
+      const totalEl = document.getElementById('stat-total');
+      const activeEl = document.getElementById('stat-active');
+      const nodesEl = document.getElementById('stat-nodes');
+
+      try {
+        const res = await fetch('/api/projects');
+        const data = await res.json();
+        const projects = data.projects || [];
+
+        totalEl.textContent = projects.length;
+        activeEl.textContent = projects.length;
+        const totalNodes = projects.reduce((acc, p) => acc + ((p.stats && p.stats.nodes) || 0), 0);
+        nodesEl.textContent = totalNodes;
+
+        if (projects.length === 0) {
+          container.innerHTML = `
+            <div class="plant-card" style="grid-column: 1 / -1;">
+              <div>
+                <h3>No plants loaded yet</h3>
+                <p style="color: var(--ink-muted); margin-top: 6px; font-size: 14px;">
+                  Load the built-in sample DXF plant or import your own DXF in P&amp;ID Studio.
+                </p>
+              </div>
+              <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                <button class="btn btn-teal" id="load-sample-btn" type="button">Load Sample Plant (DXF)</button>
+                <a href="/studio" class="btn btn-secondary">Open P&amp;ID Studio</a>
+              </div>
+            </div>
+          `;
+          document.getElementById('load-sample-btn').addEventListener('click', async () => {
+            await fetch('/api/load-sample', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+            async function renderMiniGraph(projectId) {
+      const svg = document.getElementById(`kg-svg-${projectId}`);
+      if (!svg) return;
+      try {
+        const res = await fetch(`/api/project?name=${encodeURIComponent(projectId)}`);
+        const data = await res.json();
+        const g = data.graph || {};
+        const allNodes = Object.values(g.nodes || {}).map(n => {
+          const b = n.provenance && n.provenance[0] && n.provenance[0].bbox;
+          const x = typeof n.x === 'number' ? n.x : (b && b.length >= 4 ? (b[0] + b[2]) / 2 : null);
+          const y = typeof n.y === 'number' ? n.y : (b && b.length >= 4 ? (b[1] + b[3]) / 2 : null);
+          return { ...n, x, y };
+        }).filter(
+          n => n.type !== 'Plant' && n.type !== 'Sheet' && typeof n.x === 'number' && typeof n.y === 'number'
+        );
+        if (allNodes.length === 0) {
+          svg.innerHTML = `<text x="140" y="74" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" fill="#94a3b8">No CAD coordinates</text>`;
+          return;
+        }
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        for (const n of allNodes) {
+          if (n.x < minX) minX = n.x;
+          if (n.x > maxX) maxX = n.x;
+          if (n.y < minY) minY = n.y;
+          if (n.y > maxY) maxY = n.y;
+        }
+        const pad = 16;
+        const W = 320, H = 170;
+        const spanX = (maxX - minX) || 1;
+        const spanY = (maxY - minY) || 1;
+        const scale = Math.min((W - pad * 2) / spanX, (H - pad * 2) / spanY);
+        const offX = (W - spanX * scale) / 2;
+        const offY = (H - spanY * scale) / 2;
+
+        const pos = {};
+        for (const n of allNodes) {
+          pos[n.id] = {
+            x: offX + (n.x - minX) * scale,
+            y: H - (offY + (n.y - minY) * scale),
+          };
+        }
+
+        const edgesHtml = (g.edges || [])
+          .filter(e => pos[e.source] && pos[e.target])
+          .map(e => {
+            const s = pos[e.source], t = pos[e.target];
+            const isMeas = e.type === 'MEASURES';
+            const isSig = e.type === 'SIGNAL_TO' || e.type === 'ACTUATES';
+            const stroke = isMeas ? '#10b981' : isSig ? '#a855f7' : '#475569';
+            const dash = (isMeas || isSig) ? 'stroke-dasharray="3 2"' : '';
+            return `<line x1="${s.x.toFixed(1)}" y1="${s.y.toFixed(1)}" x2="${t.x.toFixed(1)}" y2="${t.y.toFixed(1)}" stroke="${stroke}" stroke-width="1" stroke-opacity="0.85" ${dash} />`;
+          }).join('');
+
+        const nodesHtml = allNodes.map(n => {
+          const p = pos[n.id];
+          const stroke = n.type === 'Instrument' ? '#10b981'
+            : n.type === 'ControlLoop' ? '#a855f7'
+            : n.type === 'OffPageConnector' ? '#ec4899'
+            : n.type === 'PipeSegment' ? '#475569'
+            : '#f59e0b';
+          if (n.type === 'Instrument' || n.type === 'ControlLoop') {
+            return `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3.2" fill="#0f172a" stroke="${stroke}" stroke-width="1.2"><title>${n.tag || n.id} (${n.type})</title></circle>`;
+          }
+          const w = n.type === 'PipeSegment' ? 7 : 10;
+          const h = n.type === 'PipeSegment' ? 4 : 5.5;
+          return `<rect x="${(p.x - w/2).toFixed(1)}" y="${(p.y - h/2).toFixed(1)}" width="${w}" height="${h}" rx="2" fill="#111827" stroke="${stroke}" stroke-width="1.1"><title>${n.tag || n.id} (${n.type})</title></rect>`;
+        }).join('');
+
+        svg.innerHTML = edgesHtml + nodesHtml;
+      } catch {
+        svg.innerHTML = `<text x="140" y="74" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" fill="#94a3b8">Preview unavailable</text>`;
+      }
+    }
+
+    loadPlants();
+          });
+          return;
+        }
+
+        container.innerHTML = projects.map(p => {
+          const stats = p.stats || {};
+          const nodes = stats.nodes ?? 0;
+          const edges = stats.edges ?? 0;
+          const src = (p.source_type || 'kg').toUpperCase();
+          return `
+            <div class="plant-card">
+              <div>
+                <div class="plant-top">
+                  <h3 style="font-size: 18px; color: var(--navy);">${p.name || p.id}</h3>
+                  <span class="plant-badge">${src}</span>
+                </div>
+                <p class="mono" style="color: var(--ink-muted); margin-top: 4px;">ID: ${p.id}</p>
+              </div>
+              <div style="background: #0b111b; background-image: radial-gradient(#1e293b 1px, transparent 1px); background-size: 14px 14px; border: 1px solid #1e293b; border-radius: 5px; height: 170px; overflow: hidden; display: grid; place-items: center;">
+                <svg id="kg-svg-${p.id}" viewBox="0 0 320 170" width="100%" height="170" style="display: block;">
+                  <text x="160" y="88" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" fill="#64748b">Loading graph...</text>
+                </svg>
+              </div>
+              <div>
+                <div class="plant-stats">
+                  <span><strong>${nodes}</strong> nodes</span>
+                  <span><strong>${edges}</strong> edges</span>
+                </div>
+                <div style="margin-top: 16px;">
+                  <a href="/studio?project=${encodeURIComponent(p.id)}" class="btn btn-primary" style="width: 100%;">View Plant &rarr;</a>
+                </div>
+              </div>
+            </div>
+          `;
+        }).join('');
+
+        projects.forEach(p => renderMiniGraph(p.id));
+      } catch (err) {
+        container.innerHTML = `<div class="plant-card"><p style="color: var(--ink-muted);">Unable to load plants from /api/projects.</p></div>`;
+      }
+    }
+
+    async function renderMiniGraph(projectId) {
+      const svg = document.getElementById(`kg-svg-${projectId}`);
+      if (!svg) return;
+      try {
+        const res = await fetch(`/api/project?name=${encodeURIComponent(projectId)}`);
+        const data = await res.json();
+        const g = data.graph || {};
+        const allNodes = Object.values(g.nodes || {}).map(n => {
+          const b = n.provenance && n.provenance[0] && n.provenance[0].bbox;
+          const x = typeof n.x === 'number' ? n.x : (b && b.length >= 4 ? (b[0] + b[2]) / 2 : null);
+          const y = typeof n.y === 'number' ? n.y : (b && b.length >= 4 ? (b[1] + b[3]) / 2 : null);
+          return { ...n, x, y };
+        }).filter(
+          n => n.type !== 'Plant' && n.type !== 'Sheet' && typeof n.x === 'number' && typeof n.y === 'number'
+        );
+        if (allNodes.length === 0) {
+          svg.innerHTML = `<text x="140" y="74" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" fill="#94a3b8">No CAD coordinates</text>`;
+          return;
+        }
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        for (const n of allNodes) {
+          if (n.x < minX) minX = n.x;
+          if (n.x > maxX) maxX = n.x;
+          if (n.y < minY) minY = n.y;
+          if (n.y > maxY) maxY = n.y;
+        }
+        const pad = 16;
+        const W = 320, H = 170;
+        const spanX = (maxX - minX) || 1;
+        const spanY = (maxY - minY) || 1;
+        const scale = Math.min((W - pad * 2) / spanX, (H - pad * 2) / spanY);
+        const offX = (W - spanX * scale) / 2;
+        const offY = (H - spanY * scale) / 2;
+
+        const pos = {};
+        for (const n of allNodes) {
+          pos[n.id] = {
+            x: offX + (n.x - minX) * scale,
+            y: H - (offY + (n.y - minY) * scale),
+          };
+        }
+
+        const edgesHtml = (g.edges || [])
+          .filter(e => pos[e.source] && pos[e.target])
+          .map(e => {
+            const s = pos[e.source], t = pos[e.target];
+            const isMeas = e.type === 'MEASURES';
+            const isSig = e.type === 'SIGNAL_TO' || e.type === 'ACTUATES';
+            const stroke = isMeas ? '#10b981' : isSig ? '#a855f7' : '#475569';
+            const dash = (isMeas || isSig) ? 'stroke-dasharray="3 2"' : '';
+            return `<line x1="${s.x.toFixed(1)}" y1="${s.y.toFixed(1)}" x2="${t.x.toFixed(1)}" y2="${t.y.toFixed(1)}" stroke="${stroke}" stroke-width="1" stroke-opacity="0.85" ${dash} />`;
+          }).join('');
+
+        const nodesHtml = allNodes.map(n => {
+          const p = pos[n.id];
+          const stroke = n.type === 'Instrument' ? '#10b981'
+            : n.type === 'ControlLoop' ? '#a855f7'
+            : n.type === 'OffPageConnector' ? '#ec4899'
+            : n.type === 'PipeSegment' ? '#475569'
+            : '#f59e0b';
+          if (n.type === 'Instrument' || n.type === 'ControlLoop') {
+            return `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3.2" fill="#0f172a" stroke="${stroke}" stroke-width="1.2"><title>${n.tag || n.id} (${n.type})</title></circle>`;
+          }
+          const w = n.type === 'PipeSegment' ? 7 : 10;
+          const h = n.type === 'PipeSegment' ? 4 : 5.5;
+          return `<rect x="${(p.x - w/2).toFixed(1)}" y="${(p.y - h/2).toFixed(1)}" width="${w}" height="${h}" rx="2" fill="#111827" stroke="${stroke}" stroke-width="1.1"><title>${n.tag || n.id} (${n.type})</title></rect>`;
+        }).join('');
+
+        svg.innerHTML = edgesHtml + nodesHtml;
+      } catch {
+        svg.innerHTML = `<text x="140" y="74" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" fill="#94a3b8">Preview unavailable</text>`;
+      }
+    }
+
+    loadPlants();
+
+    document.querySelectorAll('.kg-node').forEach(node => {
+      node.addEventListener('mouseenter', () => {
+        const readout = document.getElementById('kg-inspector-readout');
+        if (readout) {
+          readout.textContent = node.getAttribute('data-label') || '';
+          readout.style.color = '#0b1523';
+        }
+      });
+    });
+  </script>
+</body>
+</html>
