@@ -13,11 +13,18 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
+import hmac
 import json
 import re
+import secrets
+import sqlite3
 import sys
 import webbrowser
+from datetime import datetime, timedelta, timezone
+import datetime as _dt
 from http import HTTPStatus
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -35,7 +42,106 @@ from pidkg.summary import write_summary  # noqa: E402
 
 STUDIO_HTML = SCRIPTS_DIR / "studio" / "index.html"
 HOME_HTML = SCRIPTS_DIR / "studio" / "home.html"
+LOGIN_HTML = SCRIPTS_DIR / "studio" / "login.html"
+SIGNUP_HTML = SCRIPTS_DIR / "studio" / "signup.html"
 SAMPLE_DXF = REPO_ROOT / "tests" / "fixtures" / "dxf" / "sample_pid.dxf"
+
+
+def _auth_db_path(work_root: Path) -> Path:
+    work_root.mkdir(parents=True, exist_ok=True)
+    db_path = work_root / "auth.db"
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                email TEXT UNIQUE NOT NULL,
+                password_hash TEXT NOT NULL,
+                salt TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS sessions (
+                token TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL,
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            )
+            """
+        )
+        conn.commit()
+    return db_path
+
+
+def _hash_password(password: str, salt_hex: str | None = None) -> tuple[str, str]:
+    salt = bytes.fromhex(salt_hex) if salt_hex else secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 200_000)
+    return digest.hex(), salt.hex()
+
+
+def _verify_password(password: str, salt_hex: str, expected_hash: str) -> bool:
+    computed, _ = _hash_password(password, salt_hex)
+    return hmac.compare_digest(computed, expected_hash)
+
+
+def _extract_session_token(cookie_header: str | None) -> str | None:
+    if not cookie_header:
+        return None
+    cookie = SimpleCookie()
+    cookie.load(cookie_header)
+    morsel = cookie.get("pidkg_session")
+    return morsel.value if morsel else None
+
+
+def _get_session_user(db_path: Path, cookie_header: str | None) -> dict[str, Any] | None:
+    token = _extract_session_token(cookie_header)
+    if not token:
+        return None
+    now_iso = _dt.datetime.now(_dt.timezone.utc).isoformat()
+    with sqlite3.connect(db_path) as conn:
+        row = conn.execute(
+            """
+            SELECT u.id, u.name, u.email, s.expires_at
+            FROM sessions s
+            JOIN users u ON u.id = s.user_id
+            WHERE s.token = ?
+            """,
+            (token,),
+        ).fetchone()
+        if not row:
+            return None
+        if row[3] <= now_iso:
+            conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
+            conn.commit()
+            return None
+        return {"id": row[0], "name": row[1], "email": row[2]}
+
+
+def _create_session(db_path: Path, user_id: int) -> str:
+    token = secrets.token_urlsafe(32)
+    now = _dt.datetime.now(_dt.timezone.utc)
+    expires = now + _dt.timedelta(days=7)
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+            (token, user_id, now.isoformat(), expires.isoformat()),
+        )
+        conn.commit()
+    return token
+
+
+def _delete_session(db_path: Path, cookie_header: str | None) -> None:
+    token = _extract_session_token(cookie_header)
+    if not token:
+        return
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
+        conn.commit()
 
 
 def _safe_slug(name: str) -> str:
@@ -1083,6 +1189,15 @@ def make_handler(work_root: Path):
             raw = self.rfile.read(length) if length > 0 else b"{}"
             return json.loads(raw.decode("utf-8"))
 
+        def _effective_work_root(self) -> Path:
+            db_path = _auth_db_path(work_root)
+            user = _get_session_user(db_path, self.headers.get("Cookie"))
+            if user:
+                uroot = work_root / "users" / f"user_{user['id']}"
+                uroot.mkdir(parents=True, exist_ok=True)
+                return uroot
+            return work_root
+
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
             qs = parse_qs(parsed.query)
@@ -1094,7 +1209,35 @@ def make_handler(work_root: Path):
                     self.send_header("Content-Length", str(len(html)))
                     self.end_headers()
                     self.wfile.write(html)
+                elif parsed.path == "/login":
+                    html = LOGIN_HTML.read_bytes()
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Content-Length", str(len(html)))
+                    self.end_headers()
+                    self.wfile.write(html)
+                elif parsed.path == "/signup":
+                    html = SIGNUP_HTML.read_bytes()
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Content-Length", str(len(html)))
+                    self.end_headers()
+                    self.wfile.write(html)
+                elif parsed.path == "/api/auth/me":
+                    db_path = _auth_db_path(work_root)
+                    user = _get_session_user(db_path, self.headers.get("Cookie"))
+                    if not user:
+                        self._send_json({"authenticated": False}, 401)
+                        return
+                    self._send_json({"authenticated": True, "user": user})
                 elif parsed.path == "/studio":
+                    db_path = _auth_db_path(work_root)
+                    user = _get_session_user(db_path, self.headers.get("Cookie"))
+                    if not user:
+                        self.send_response(HTTPStatus.FOUND)
+                        self.send_header("Location", "/login?next=/studio")
+                        self.end_headers()
+                        return
                     html = STUDIO_HTML.read_bytes()
                     self.send_response(HTTPStatus.OK)
                     self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -1102,21 +1245,26 @@ def make_handler(work_root: Path):
                     self.end_headers()
                     self.wfile.write(html)
                 elif parsed.path == "/healthz":
-                    self._send_json({"status": "ok", "projects": len(_list_projects(work_root))})
+                    active_root = self._effective_work_root()
+                    self._send_json({"status": "ok", "projects": len(_list_projects(active_root))})
                 elif parsed.path == "/api/audit":
+                    active_root = self._effective_work_root()
                     name = _safe_slug(qs.get("name", [""])[0])
-                    apath = work_root / name / "kg" / "audit_log.jsonl"
+                    apath = active_root / name / "kg" / "audit_log.jsonl"
                     entries = [json.loads(line) for line in apath.read_text(encoding="utf-8").splitlines() if line.strip()] if apath.exists() else []
                     self._send_json({"audit": list(reversed(entries[-100:]))})
                 elif parsed.path == "/api/projects":
-                    self._send_json({"projects": _list_projects(work_root)})
+                    active_root = self._effective_work_root()
+                    self._send_json({"projects": _list_projects(active_root)})
                 elif parsed.path == "/api/project":
+                    active_root = self._effective_work_root()
                     name = qs.get("name", [""])[0]
-                    self._send_json(_load_project_payload(work_root, name))
+                    self._send_json(_load_project_payload(active_root, name))
                 elif parsed.path == "/api/export":
+                    active_root = self._effective_work_root()
                     name = _safe_slug(qs.get("name", [""])[0])
                     fmt = qs.get("format", ["json"])[0]
-                    gpath = work_root / name / "kg" / "graph.json"
+                    gpath = active_root / name / "kg" / "graph.json"
                     if not gpath.exists():
                         self._send_json({"error": "Project not found"}, 404)
                         return
@@ -1180,11 +1328,79 @@ def make_handler(work_root: Path):
             parsed = urlparse(self.path)
             try:
                 body = self._read_json()
+                if parsed.path == "/api/auth/register":
+                    name = (body.get("name") or "").strip()
+                    email = (body.get("email") or "").strip().lower()
+                    password = body.get("password") or ""
+                    if not name or not email or "@" not in email:
+                        self._send_json({"error": "Valid name and email are required."}, 400)
+                        return
+                    if len(password) < 6:
+                        self._send_json({"error": "Password must be at least 6 characters."}, 400)
+                        return
+                    db_path = _auth_db_path(work_root)
+                    pw_hash, salt = _hash_password(password)
+                    now_iso = _dt.datetime.now(_dt.timezone.utc).isoformat()
+                    try:
+                        with sqlite3.connect(db_path) as conn:
+                            cur = conn.execute(
+                                "INSERT INTO users (name, email, password_hash, salt, created_at) VALUES (?, ?, ?, ?, ?)",
+                                (name, email, pw_hash, salt, now_iso),
+                            )
+                            user_id = cur.lastrowid
+                            conn.commit()
+                    except sqlite3.IntegrityError:
+                        self._send_json({"error": "An account with this email already exists."}, 409)
+                        return
+                    token = _create_session(db_path, int(user_id))
+                    payload = json.dumps({"user": {"id": user_id, "name": name, "email": email}}).encode("utf-8")
+                    self.send_response(HTTPStatus.CREATED)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Set-Cookie", f"pidkg_session={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800")
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                    return
+                elif parsed.path == "/api/auth/login":
+                    email = (body.get("email") or "").strip().lower()
+                    password = body.get("password") or ""
+                    if not email or not password:
+                        self._send_json({"error": "Email and password are required."}, 400)
+                        return
+                    db_path = _auth_db_path(work_root)
+                    with sqlite3.connect(db_path) as conn:
+                        row = conn.execute(
+                            "SELECT id, name, email, password_hash, salt FROM users WHERE email = ?",
+                            (email,),
+                        ).fetchone()
+                    if not row or not _verify_password(password, row[4], row[3]):
+                        self._send_json({"error": "Invalid email or password."}, 401)
+                        return
+                    token = _create_session(db_path, int(row[0]))
+                    payload = json.dumps({"user": {"id": row[0], "name": row[1], "email": row[2]}}).encode("utf-8")
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Set-Cookie", f"pidkg_session={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800")
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                    return
+                elif parsed.path == "/api/auth/logout":
+                    db_path = _auth_db_path(work_root)
+                    _delete_session(db_path, self.headers.get("Cookie"))
+                    payload = json.dumps({"ok": True}).encode("utf-8")
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Set-Cookie", "pidkg_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0")
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                    return
                 if parsed.path == "/api/load-sample":
                     if not SAMPLE_DXF.exists():
                         self._send_json({"error": "Sample DXF fixture not found"}, 404)
                         return
-                    res = _build_from_dxfs(work_root / "sample-plant", [SAMPLE_DXF], "Sample Plant (DXF)")
+                    res = _build_from_dxfs(self._effective_work_root() / "sample-plant", [SAMPLE_DXF], "Sample Plant (DXF)")
                     self._send_json(res)
                 elif parsed.path in ("/api/upload-dxf", "/api/upload"):
                     plant_name = str(body.get("plant_name") or "P&ID Plant").strip()
@@ -1192,7 +1408,7 @@ def make_handler(work_root: Path):
                     if not files:
                         self._send_json({"error": "No files provided"}, 400)
                         return
-                    work_dir = work_root / _safe_slug(plant_name)
+                    work_dir = self._effective_work_root() / _safe_slug(plant_name)
                     input_dir = work_dir / "input"
                     input_dir.mkdir(parents=True, exist_ok=True)
                     dxf_paths: list[Path] = []
@@ -1242,20 +1458,21 @@ def make_handler(work_root: Path):
                         res = {"project": work_dir.name, "stats": kg.stats}
                     self._send_json(res)
                 elif parsed.path == "/api/query":
-                    self._send_json(_run_query(work_root, body))
+                    self._send_json(_run_query(self._effective_work_root(), body))
                 elif parsed.path == "/api/edit":
-                    self._send_json(_apply_graph_edit(work_root, body))
+                    self._send_json(_apply_graph_edit(self._effective_work_root(), body))
                 elif parsed.path == "/api/diff":
-                    self._send_json(_diff_projects(work_root, body))
+                    self._send_json(_diff_projects(self._effective_work_root(), body))
                 elif parsed.path == "/api/assistant":
-                    self._send_json(_run_assistant(work_root, body))
+                    self._send_json(_run_assistant(self._effective_work_root(), body))
                 elif parsed.path == "/api/qa-verify":
+                    active_root = self._effective_work_root()
                     name = _safe_slug(str(body.get("project", "")))
                     key = str(body.get("key", "")).strip()
                     verified = bool(body.get("verified", True))
                     if not key:
                         raise ValueError("Missing QA issue key")
-                    vpath = work_root / name / "kg" / "qa_verified.json"
+                    vpath = active_root / name / "kg" / "qa_verified.json"
                     data = json.loads(vpath.read_text(encoding="utf-8")) if vpath.exists() else {}
                     if verified:
                         from datetime import datetime, timezone
@@ -1264,7 +1481,7 @@ def make_handler(work_root: Path):
                     else:
                         data.pop(key, None)
                     vpath.write_text(json.dumps(data, indent=2), encoding="utf-8")
-                    _append_audit(work_root / name / "kg", "qa_verify", {"key": key, "verified": verified})
+                    _append_audit(active_root / name / "kg", "qa_verify", {"key": key, "verified": verified})
                     self._send_json({"qa_verified": data})
                 else:
                     self._send_json({"error": "Not found"}, 404)
