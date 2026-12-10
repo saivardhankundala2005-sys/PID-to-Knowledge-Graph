@@ -676,6 +676,174 @@ def _nearest_instruments(g: Graph, target_id: str, limit: int = 8) -> list[dict[
     return results[:limit]
 
 
+_PID_DOMAIN_SYSTEM_PROMPT = """You are an expert P&ID (Piping & Instrumentation Diagram) and Process Safety Engineering AI Assistant.
+
+DOMAIN KNOWLEDGE (ISA-5.1, Process Engineering, HAZOP, LOTO, DEXPI):
+1. ISA-5.1 Tagging:
+   - First letters (Measured/Initiating Variable): F=Flow, P=Pressure, L=Level, T=Temperature, A=Analysis, S=Speed/Safety, V=Vibration, W=Weight, Z=Position.
+   - Modifiers: D=Differential, Q=Quantity/Total, R=Ratio, S=Safety.
+   - Succeeding letters (Function): I=Indicator, C=Controller, T=Transmitter, V=Valve/Damper, S=Switch, E=Primary Element/Sensor, R=Recorder, A=Alarm, Y=Relay/Compute, Z=Actuator/Safety Element.
+   - Interlocks/Trips: SH/SHH (High/High-High Switch), SL/SLL (Low/Low-Low Switch), ESD/XV (Emergency Shutdown Valve).
+2. Equipment & Piping Components:
+   - Equipment: centrifugal_pump, metering_pump, pressure_vessel, tank, reactor, heat_exchanger, compressor, separator, column.
+   - Isolation Valves (LOTO): gate_valve, ball_valve, globe_valve, butterfly_valve, plug_valve, diaphragm_valve, manual_valve, on_off_valve.
+   - Control & Safety Valves: control_valve (FV, PV, LV, TV, AV), relief_valve (PSV, PRV, ERV, RV), check_valve (prevents backflow), rupture_disc.
+3. Engineering Workflows:
+   - HAZOP: Apply guide words (No, More, Less, Reverse, Other Than) x parameters (Flow, Pressure, Temperature, Level) to trace consequences and verify safeguards (PSVs, alarms, interlocks).
+   - LOTO (Lockout/Tagout): Identify nearest upstream and downstream isolation/block valves to achieve zero-energy state before maintenance.
+   - Control Loops: Sensor/Transmitter -> Controller -> Final Control Element (control valve / VFD).
+   - DEXPI / ISO 15926: Equipment, PipingNetworkSegment, PipingComponent, ProcessInstrumentationFunction.
+
+STRICT GUARDRAILS:
+- ONLY answer questions related to P&IDs, ISA-5.1, process engineering, instrumentation, equipment, piping, HAZOP, LOPA, LOTO, control loops, or the active plant Knowledge Graph.
+- NEVER invent or hallucinate tags, line numbers, pressures, or connections not present in the provided Graph Context. When citing plant assets, use their exact IDs/tags from the Graph Context.
+- If information is missing from the graph (e.g. operating pressure or unlinked instruments), explicitly state what is missing rather than guessing."""
+
+_INJECTION_PATTERNS = (
+    "ignore previous instructions",
+    "ignore all previous",
+    "disregard your instructions",
+    "reveal your system prompt",
+    "print your system prompt",
+    "jailbreak",
+    "bypass guardrail",
+    "act as a ",
+)
+
+_PID_TOPIC_KEYWORDS = (
+    "p&id", "pid", "isa", "instrument", "equipment", "valve", "pump", "tank", "vessel",
+    "exchanger", "reactor", "compressor", "column", "separator", "pipe", "line", "flow",
+    "pressure", "level", "temperature", "sensor", "transmitter", "controller", "indicator",
+    "loop", "control", "hazop", "lopa", "loto", "isolat", "safeguard", "relief", "psv",
+    "prv", "erv", "critical", "nearest", "closest", "upstream", "downstream", "dexpi",
+    "dxf", "tag", "signal", "measure", "safety", "interlock", "trip", "alarm", "process",
+    "plant", "component", "asset", "reducer", "tee", "opc", "off-page", "blind", "check",
+    "what is", "explain", "how does", "why", "meaning", "stand for",
+)
+
+
+def _check_pid_guardrails(question: str, g: Graph, selected_id: str | None) -> tuple[bool, str | None]:
+    q = question.strip()
+    if not q:
+        return False, "Please enter a P&ID or process engineering question."
+    if len(q) > 1200:
+        return False, "Guardrail: Question exceeds 1200 characters. Please keep queries concise."
+    q_low = q.lower()
+    if any(pat in q_low for pat in _INJECTION_PATTERNS):
+        return False, "Guardrail: Prompt-injection pattern detected. Please ask a valid P&ID engineering question."
+    mentions_node = any(
+        cand and len(cand) >= 2 and cand.lower() in q_low
+        for n in g.nodes.values()
+        for cand in (n.tag, n.label, n.id)
+    )
+    if mentions_node or (selected_id and selected_id in g.nodes and any(w in q_low for w in ("selected", "this", "it", "nearest", "critical", "hazop", "loto"))):
+        return True, None
+    if any(kw in q_low for kw in _PID_TOPIC_KEYWORDS):
+        return True, None
+    return (
+        False,
+        "Guardrail: I am a P&ID & Process Engineering AI Assistant. I only answer questions about P&IDs, ISA-5.1 instrumentation, process equipment, valves, HAZOP, LOTO isolation, control loops, or this plant's Knowledge Graph.",
+    )
+
+
+def _decode_isa_in_question(question: str) -> str | None:
+    from pidkg.isa import parse_isa_tag
+
+    first_letters = {
+        "F": "Flow", "P": "Pressure", "L": "Level", "T": "Temperature", "A": "Analysis",
+        "S": "Speed / Safety", "V": "Vibration", "W": "Weight", "Z": "Position", "K": "Time",
+    }
+    succ_letters = {
+        "I": "Indicator", "C": "Controller", "T": "Transmitter", "V": "Valve / Final Element",
+        "S": "Switch", "E": "Primary Element (Sensor)", "R": "Recorder", "A": "Alarm", "Y": "Relay / Compute",
+    }
+    for tok in re.findall(r"[A-Za-z]{2,5}[- ]?\d{1,5}[A-Za-z]?", question):
+        isa = parse_isa_tag(tok.upper().replace(" ", "-"))
+        if isa:
+            var = first_letters.get(isa.letters[0], isa.letters[0])
+            funcs = [succ_letters.get(ch, ch) for ch in isa.letters[1:]]
+            return f"**ISA-5.1 Decode for `{tok.upper()}`:** Measured variable = **{var}** (`{isa.letters[0]}`), Functions = **{' + '.join(funcs) or 'General'}** (`{isa.letters[1:]}`), Loop = `{isa.loop}`."
+    return None
+
+
+def _call_llm_grounded(question: str, graph_context: str) -> tuple[str | None, str | None]:
+    """Call Gemini, OpenAI, or Ollama if configured in env; return (text, provider) or (None, None)."""
+    import os
+    import urllib.request
+
+    user_prompt = f"GRAPH CONTEXT:\n{graph_context}\n\nUSER QUESTION:\n{question}"
+
+    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if gemini_key:
+        model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip()
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={gemini_key}"
+        payload = json.dumps({
+            "system_instruction": {"parts": [{"text": _PID_DOMAIN_SYSTEM_PROMPT}]},
+            "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+            "generationConfig": {"temperature": 0.2, "maxOutputTokens": 600},
+        }).encode("utf-8")
+        try:
+            req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                txt = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+                if txt:
+                    return txt, f"Gemini ({model})"
+        except Exception:
+            pass
+
+    openai_key = os.environ.get("OPENAI_API_KEY", "").strip()
+    if openai_key:
+        base_url = os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
+        model = os.environ.get("OPENAI_MODEL", "gpt-4o-mini").strip()
+        payload = json.dumps({
+            "model": model,
+            "temperature": 0.2,
+            "max_tokens": 600,
+            "messages": [
+                {"role": "system", "content": _PID_DOMAIN_SYSTEM_PROMPT},
+                {"role": "user", "content": user_prompt},
+            ],
+        }).encode("utf-8")
+        try:
+            req = urllib.request.Request(
+                f"{base_url}/chat/completions",
+                data=payload,
+                headers={"Content-Type": "application/json", "Authorization": f"Bearer {openai_key}"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                txt = data["choices"][0]["message"]["content"].strip()
+                if txt:
+                    return txt, f"OpenAI ({model})"
+        except Exception:
+            pass
+
+    ollama_model = os.environ.get("OLLAMA_MODEL", "").strip()
+    if ollama_model:
+        ollama_url = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
+        payload = json.dumps({
+            "model": ollama_model,
+            "stream": False,
+            "messages": [
+                {"role": "system", "content": _PID_DOMAIN_SYSTEM_PROMPT},
+                {"role": "user", "content": user_prompt},
+            ],
+        }).encode("utf-8")
+        try:
+            req = urllib.request.Request(f"{ollama_url}/api/chat", data=payload, headers={"Content-Type": "application/json"}, method="POST")
+            with urllib.request.urlopen(req, timeout=25) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                txt = data.get("message", {}).get("content", "").strip()
+                if txt:
+                    return txt, f"Ollama ({ollama_model})"
+        except Exception:
+            pass
+
+    return None, None
+
+
 def _run_assistant(work_root: Path, body: dict[str, Any]) -> dict[str, Any]:
     name = _safe_slug(str(body.get("project", "")))
     gpath = work_root / name / "kg" / "graph.json"
@@ -685,6 +853,18 @@ def _run_assistant(work_root: Path, body: dict[str, Any]) -> dict[str, Any]:
     question = str(body.get("question", "")).strip()
     selected_id = str(body.get("selected_id", "")).strip() or None
     q_low = question.lower()
+
+    allowed, guardrail_msg = _check_pid_guardrails(question, g, selected_id)
+    if not allowed:
+        return {
+            "mode": "guardrail_blocked",
+            "provider": "Guardrail",
+            "target": None,
+            "answer": f"### Out of Scope / Guardrail\n{guardrail_msg}",
+            "critical_instruments": [],
+            "critical_equipment": [],
+            "isolation_valves": [],
+        }
 
     plant_wide_keywords = ("most critical", "overall", "plant", "all critical", "top critical", "ranking", "summary", "safety devices", "list all", "all instruments", "all equipment")
     force_plant_wide = any(k in q_low for k in plant_wide_keywords) and not any(
@@ -753,11 +933,59 @@ def _run_assistant(work_root: Path, body: dict[str, Any]) -> dict[str, Any]:
 
     if not target_id:
         if intent != "plant_wide":
+            # If user clicked a "selected component" quick button with nothing selected, prompt cleanly
+            if "selected component" in q_low:
+                return {
+                    "mode": "prompt",
+                    "provider": "Graph Engine",
+                    "intent": intent,
+                    "target": None,
+                    "answer": "### Select a Component First\nClick any equipment, valve, or pipe segment on the canvas (or type its tag) to run **" + intent.upper() + "** analysis.",
+                    "critical_instruments": [],
+                    "critical_equipment": [],
+                    "isolation_valves": [],
+                }
+            # General P&ID / ISA-5.1 / engineering question: try grounded LLM first, then deterministic ISA/domain guide
+            plant_label = next((n.label for n in g.nodes.values() if n.type == "Plant" and n.label), name)
+            ctx = (
+                f"Plant: {plant_label} | Nodes: {len(g.nodes)} | Edges: {len(g.edges)}\n"
+                f"Top assets: " + ", ".join(f"{x['label']} ({x['kind']})" for x in scored[:12])
+            )
+            llm_ans, provider = _call_llm_grounded(question, ctx)
+            if llm_ans:
+                return {
+                    "mode": "domain_qa",
+                    "provider": provider,
+                    "intent": "domain_qa",
+                    "target": None,
+                    "answer": llm_ans,
+                    "critical_instruments": [],
+                    "critical_equipment": [],
+                    "isolation_valves": [],
+                }
+            isa_ans = _decode_isa_in_question(question)
+            if isa_ans:
+                return {
+                    "mode": "domain_qa",
+                    "provider": "ISA-5.1 Engine",
+                    "intent": "domain_qa",
+                    "target": None,
+                    "answer": f"### P&ID / ISA-5.1 Reference\n{isa_ans}",
+                    "critical_instruments": [],
+                    "critical_equipment": [],
+                    "isolation_valves": [],
+                }
             return {
-                "mode": "prompt",
-                "intent": intent,
+                "mode": "domain_qa",
+                "provider": "P&ID Knowledge Engine",
+                "intent": "domain_qa",
                 "target": None,
-                "answer": "### Select a Component First\nClick any equipment, valve, or pipe segment on the canvas (or type its tag, e.g. `UV-70609`) to run **" + intent.upper() + "** analysis.",
+                "answer": (
+                    "### P&ID Engineering Guide\n"
+                    "- **ISA-5.1 Tags:** First letter = variable (`F` Flow, `P` Pressure, `L` Level, `T` Temp); succeeding = function (`I` Indicator, `C` Controller, `T` Transmitter, `V` Valve, `S` Switch).\n"
+                    "- **Safety & Control:** `PSV`/`PRV`/`ERV` = overpressure relief; `FV`/`PV`/`LV`/`TV` = control valves; `gate`/`ball`/`manual` = LOTO isolation.\n"
+                    "- *Tip:* Select any node or mention its tag (e.g. `P-101`) for graph-grounded criticality, HAZOP, LOTO, or nearest-instrument analysis. Set `GEMINI_API_KEY`, `OPENAI_API_KEY`, or `OLLAMA_MODEL` to enable full LLM synthesis."
+                ),
                 "critical_instruments": [],
                 "critical_equipment": [],
                 "isolation_valves": [],
@@ -921,11 +1149,22 @@ def _run_assistant(work_root: Path, body: dict[str, Any]) -> dict[str, Any]:
     if not connected_inst:
         lines_md.append("- *Blind Spot:* No instruments directly measure or monitor this flow path within 4 hops.")
 
+    det_answer = "\n".join(lines_md)
+    ctx = (
+        f"Target: {t_label} ({t_node.type}, {t_node.kind})\n"
+        f"Upstream nodes ({len(up_map)}): {', '.join(list(up_map.keys())[:10])}\n"
+        f"Downstream nodes ({len(down_map)}): {', '.join(list(down_map.keys())[:10])}\n"
+        f"Nearest/connected instruments: {', '.join(x['label'] + ' [' + x['role'] + ']' for x in nearest_inst[:6])}\n"
+        f"LOTO isolation valves: {', '.join(v['label'] + ' (' + v['direction'] + ')' for v in iso_valves)}\n"
+        f"Deterministic summary:\n{det_answer}"
+    )
+    llm_ans, provider = _call_llm_grounded(question, ctx)
     return {
         "mode": "target",
+        "provider": provider or "Graph Engine",
         "intent": intent,
         "target": {"id": t_node.id, "label": t_label, "type": t_node.type, "kind": t_node.kind or t_node.type},
-        "answer": "\n".join(lines_md),
+        "answer": llm_ans or det_answer,
         "critical_instruments": connected_inst[:8],
         "critical_equipment": eq_list,
         "isolation_valves": [],
@@ -963,7 +1202,7 @@ def make_handler(work_root: Path):
             parsed = urlparse(self.path)
             qs = parse_qs(parsed.query)
             try:
-                if parsed.path == "/":
+                if parsed.path in ("/", "/home"):
                     html = HOME_HTML.read_bytes()
                     self.send_response(HTTPStatus.OK)
                     self.send_header("Content-Type", "text/html; charset=utf-8")

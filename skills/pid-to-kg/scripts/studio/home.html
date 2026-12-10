@@ -271,12 +271,17 @@
     .studio-iframe-wrap {
       position: relative;
       width: 100%;
-      height: 410px;
+      height: 380px;
       background: #0b1523;
+      overflow: hidden;
     }
     .studio-iframe-wrap iframe {
-      width: 100%;
-      height: 100%;
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 1440px;
+      height: 900px;
+      transform-origin: 0 0;
       border: 0;
       display: block;
     }
@@ -908,8 +913,8 @@
             <span>Emerson P&amp;ID Knowledge Studio</span>
             <a href="/studio" style="color: #5eead4;">Launch Fullscreen &nearr;</a>
           </div>
-          <div class="studio-iframe-wrap" style="height: 440px;">
-            <iframe src="/studio" title="Engineering Workspace Showcase" loading="lazy"></iframe>
+          <div class="studio-iframe-wrap" id="studioShowcaseWrap">
+            <iframe id="studioShowcaseFrame" src="/studio" title="Engineering Workspace Showcase"></iframe>
           </div>
         </div>
       </div>
@@ -969,6 +974,23 @@
   </footer>
 
   <script>
+    // Scale full 1440x900 Studio preview to fit container cleanly
+    (() => {
+      const wrap = document.getElementById('studioShowcaseWrap');
+      const frame = document.getElementById('studioShowcaseFrame');
+      if (!wrap || !frame) return;
+      const fitFrame = () => {
+        const w = wrap.clientWidth;
+        if (!w) return;
+        const scale = w / 1440;
+        frame.style.transform = `scale(${scale})`;
+        wrap.style.height = `${Math.round(900 * scale)}px`;
+      };
+      fitFrame();
+      if (window.ResizeObserver) new ResizeObserver(fitFrame).observe(wrap);
+      else window.addEventListener('resize', fitFrame);
+    })();
+
     async function loadPlants() {
       const container = document.getElementById('plants-container');
       const totalEl = document.getElementById('stat-total');

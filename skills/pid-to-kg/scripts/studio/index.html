@@ -297,10 +297,11 @@
 <body>
   <header class="topbar">
     <div class="brand">
-      <div class="brand-mark">KG</div>
+      <div class="brand-mark" style="cursor:pointer;" onclick="window.top.location.href='/'" title="Go to Home Page">KG</div>
       <div>
         <div>P&amp;ID Knowledge Studio <span class="brand-sub">· Process Graph Workbench</span></div>
       </div>
+      <button onclick="window.top.location.href='/'" title="Go to Home Page" style="margin-left:8px; padding:4px 9px; font-size:11.5px;">⌂ Home</button>
     </div>
 
     <div class="toolbar-group">
@@ -1515,8 +1516,9 @@
           .replace(/\*\*(.*?)\*\*/g, '<strong style="color:var(--text);">$1</strong>')
           .replace(/`(.*?)`/g, '<code style="font-family:var(--mono);color:#38bdf8;">$1</code>')
           .replace(/\n/g, "<br/>");
+        const provBadge = res.provider ? `<div style="margin-bottom:6px;"><span class="badge" style="font-size:10px;">${_escHtml(res.provider)}</span></div>` : "";
         $("assistantResults").innerHTML = `
-          <div style="background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:10px;margin-bottom:8px;">${summaryHtml}</div>
+          <div style="background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:10px;margin-bottom:8px;">${provBadge}${summaryHtml}</div>
           ${_renderAssistantList("Nearest & Critical Instruments", res.critical_instruments, "role")}
           ${_renderAssistantList("Critical Equipment & Safety Devices", res.critical_equipment, "role")}
           ${_renderAssistantList("LOTO Isolation Valves", res.isolation_valves, "direction")}
@@ -1886,7 +1888,8 @@
       await refreshProjects(res.project);
     };
 
-    refreshProjects();
+    const initialProject = new URLSearchParams(window.location.search).get("project") || undefined;
+    refreshProjects(initialProject);
   </script>
 </body>
 </html>
