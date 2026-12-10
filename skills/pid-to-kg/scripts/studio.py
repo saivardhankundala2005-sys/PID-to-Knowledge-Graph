@@ -18,6 +18,7 @@ import hmac
 import json
 import re
 import secrets
+import shutil
 import sqlite3
 import sys
 import webbrowser
@@ -309,19 +310,31 @@ def _extract_pdf_pages(pdf_path: Path, start_page: int = 1) -> list[Any]:
     pages_out: list[PageExtraction] = []
     try:
         for idx in range(len(doc)):
-            runs = text_runs(doc, idx)
+            runs = text_runs(str(pdf_path), idx + 1)
             instruments: list[Instrument] = []
             components: list[Component] = []
             equipment: list[Equipment] = []
             seen: set[str] = set()
+            from pidkg.models import Line, Signal
+
+            # Filter out titleblock/file-path noise
+            clean_runs = []
             for r in runs:
                 txt = str(r.get("text") or "").strip()
-                if not txt:
+                if not txt or ".DWG" in txt.upper() or ":\\" in txt:
                     continue
-                norm = normalize_tag(txt)
+                raw_bbox = r.get("bbox") or [0.1, 0.1, 0.2, 0.2]
+                bbox = [max(0.0, min(1.0, float(v))) for v in raw_bbox]
+                cx = (bbox[0] + bbox[2]) / 2.0
+                cy = (bbox[1] + bbox[3]) / 2.0
+                clean_runs.append({"text": txt, "bbox": bbox, "cx": cx, "cy": cy})
+
+            # 1. Single-line ISA tags & equipment tags
+            for r in clean_runs:
+                norm = normalize_tag(r["text"])
                 if not norm or norm in seen:
                     continue
-                bbox = r.get("bbox") or [0.1, 0.1, 0.2, 0.2]
+                bbox = r["bbox"]
                 isa = parse_isa_tag(norm)
                 if isa:
                     seen.add(norm)
@@ -336,6 +349,106 @@ def _extract_pdf_pages(pdf_path: Path, start_page: int = 1) -> list[Any]:
                     if prefix in EQ_PREFIX_MAP and norm.split("-", 1)[1][:1].isdigit():
                         seen.add(norm)
                         equipment.append(Equipment(id=norm, tag=norm, kind=EQ_PREFIX_MAP[prefix], bbox=bbox, confidence=0.8))
+
+            # 2. Pair multi-line ISA bubbles (e.g. "LIT" above "100, 114B")
+            isa_letter_re = re.compile(r"^[A-Z]{2,4}$")
+            loop_num_re = re.compile(r"^\d{2,4}(?:[.,\s-]+\d{2,4}[A-Z]?)?$")
+            for i, top in enumerate(clean_runs):
+                letters = top["text"].strip().upper()
+                if not isa_letter_re.match(letters):
+                    continue
+                best_j = None
+                best_dist = 999.0
+                for j, bot in enumerate(clean_runs):
+                    if i == j:
+                        continue
+                    dx = abs(bot["cx"] - top["cx"])
+                    dy = bot["cy"] - top["cy"]
+                    if dx < 0.035 and 0.003 < dy < 0.045:
+                        num_txt = bot["text"].strip()
+                        if loop_num_re.match(num_txt):
+                            dist = dx + dy
+                            if dist < best_dist:
+                                best_dist = dist
+                                best_j = j
+                if best_j is not None:
+                    num_clean = re.sub(r"[,\s.]+", "-", clean_runs[best_j]["text"].strip()).strip("-")
+                    tag = f"{letters}-{num_clean}"
+                    if tag not in seen and parse_isa_tag(tag):
+                        seen.add(tag)
+                        b1, b2 = top["bbox"], clean_runs[best_j]["bbox"]
+                        merged_bbox = [min(b1[0], b2[0]), min(b1[1], b2[1]), max(b1[2], b2[2]), max(b1[3], b2[3])]
+                        if letters in RELIEF_VALVE_PREFIXES:
+                            components.append(Component(id=tag, tag=tag, kind="relief_valve", bbox=merged_bbox, confidence=0.85))
+                        elif letters in CONTROL_VALVE_PREFIXES:
+                            components.append(Component(id=tag, tag=tag, kind="control_valve", bbox=merged_bbox, confidence=0.85))
+                        else:
+                            instruments.append(Instrument(id=tag, tag=tag, location="field", bbox=merged_bbox, confidence=0.85))
+
+            # 3. Extract named process equipment labels (main drawing area only, excluding bottom spec boxes)
+            eq_keywords = {
+                "TANK": "tank", "SCREEN": "other", "WEIR": "other",
+                "CONTAINER": "tank", "PUMP": "centrifugal_pump", "VESSEL": "vessel",
+            }
+            for r in clean_runs:
+                up = r["text"].upper()
+                if len(up) > 32 or up.startswith("SPEC") or "SLIDE GATE" in up or "WASHER" in up:
+                    continue
+                for kw, kind in eq_keywords.items():
+                    if kw in up and 0.25 < r["cy"] < 0.78 and r["cx"] < 0.85:
+                        eid = re.sub(r"[^A-Z0-9]+", "-", up).strip("-")
+                        if eid and eid not in seen:
+                            seen.add(eid)
+                            equipment.append(Equipment(id=eid, tag=eid, name=r["text"].title(), kind=kind, bbox=r["bbox"], confidence=0.75))
+                        break
+
+            # 4. Build cleaner pipe topology: main-line left-to-right + branch units (e.g. Container/Drain)
+            lines: list[Line] = []
+            signals: list[Signal] = []
+            main_eq = sorted([e for e in equipment if (e.bbox[1] if e.bbox else 0.0) < 0.62], key=lambda e: (e.bbox[0] if e.bbox else 0.0))
+            branch_eq = [e for e in equipment if (e.bbox[1] if e.bbox else 0.0) >= 0.62]
+
+            run_idx = 1
+            for k in range(len(main_eq) - 1):
+                lines.append(Line(**{
+                    "id": f"P-RUN-{run_idx}",
+                    "from": main_eq[k].id,
+                    "to": main_eq[k+1].id,
+                    "flow_direction": "inferred",
+                    "confidence": 0.65,
+                }))
+                run_idx += 1
+
+            for b in branch_eq:
+                bx = b.bbox[0] if b.bbox else 0.0
+                if main_eq:
+                    parent = min(main_eq, key=lambda m: abs((m.bbox[0] if m.bbox else 0.0) - bx))
+                    lines.append(Line(**{
+                        "id": f"P-RUN-{run_idx}",
+                        "from": parent.id,
+                        "to": b.id,
+                        "flow_direction": "inferred",
+                        "confidence": 0.6,
+                    }))
+                    run_idx += 1
+
+            by_loop: dict[str, list[Instrument]] = {}
+            for inst in instruments:
+                parts = inst.tag.split("-", 1)
+                if len(parts) == 2:
+                    by_loop.setdefault(parts[1], []).append(inst)
+            for loop_key, group in by_loop.items():
+                if len(group) >= 2:
+                    group_sorted = sorted(group, key=lambda x: -(x.bbox[1] if x.bbox else 0.0))
+                    for k in range(len(group_sorted) - 1):
+                        signals.append(Signal(**{
+                            "from": group_sorted[k].id,
+                            "to": group_sorted[k+1].id,
+                            "type": "electrical",
+                            "purpose": "measurement",
+                            "confidence": 0.7,
+                        }))
+
             pages_out.append(
                 PageExtraction(
                     page=start_page + idx,
@@ -343,6 +456,8 @@ def _extract_pdf_pages(pdf_path: Path, start_page: int = 1) -> list[Any]:
                     equipment=equipment,
                     components=components,
                     instruments=instruments,
+                    lines=lines,
+                    signals=signals,
                 )
             )
     finally:
@@ -1463,6 +1578,15 @@ def make_handler(work_root: Path):
                     self._send_json(_apply_graph_edit(self._effective_work_root(), body))
                 elif parsed.path == "/api/diff":
                     self._send_json(_diff_projects(self._effective_work_root(), body))
+                elif parsed.path == "/api/delete-project":
+                    active_root = self._effective_work_root()
+                    name = _safe_slug(str(body.get("project", "")))
+                    target = active_root / name
+                    if not name or not target.exists() or not target.is_dir():
+                        self._send_json({"error": "Project not found"}, 404)
+                        return
+                    shutil.rmtree(target)
+                    self._send_json({"deleted": name})
                 elif parsed.path == "/api/assistant":
                     self._send_json(_run_assistant(self._effective_work_root(), body))
                 elif parsed.path == "/api/qa-verify":

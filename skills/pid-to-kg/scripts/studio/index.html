@@ -76,6 +76,41 @@
     .brand-sub { color: var(--text-muted); font-weight: 400; font-size: 12px; }
     .toolbar-group { display: flex; align-items: center; gap: 8px; }
 
+    #studioLoaderOverlay {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      background: rgba(9, 13, 22, 0.55);
+      backdrop-filter: blur(3px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+    }
+    #studioLoaderOverlay.active { display: flex; }
+    .studio-loader-box {
+      background: var(--bg-panel);
+      border: 1px solid var(--border-strong);
+      border-radius: 10px;
+      padding: 20px 26px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.28);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 500;
+    }
+    .studio-spinner {
+      width: 22px;
+      height: 22px;
+      border: 2.5px solid var(--border-strong);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: studioSpin 0.75s linear infinite;
+      flex-shrink: 0;
+    }
+    @keyframes studioSpin { to { transform: rotate(360deg); } }
+
     select, input, textarea, button {
       font-family: inherit; font-size: 12px; color: var(--text);
       background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 6px;
@@ -306,6 +341,7 @@
 
     <div class="toolbar-group">
       <select id="projectSelect" title="Active Plant Project"></select>
+      <button id="btnDeleteProject" type="button" title="Delete selected project" style="color: var(--danger);">Delete</button>
       <span id="tokenBadge" class="badge" style="display:none;">0 VISION TOKENS</span>
       <button id="btnEditMode" title="Toggle Graph Edit Mode">✎ Edit Graph</button>
       <button id="btnOpenDiff" title="Compare Two P&amp;ID Revisions (MOC Diff)">⇄ MOC Diff</button>
@@ -1742,12 +1778,39 @@
       if (e.key === "Enter") askAssistant();
     });
 
-    $("exportSelect").onchange = (e) => {
+    function showLoading(msg) {
+      const ov = $("studioLoaderOverlay");
+      const txt = $("studioLoaderText");
+      if (txt) txt.textContent = msg || "Processing...";
+      if (ov) ov.classList.add("active");
+    }
+    function hideLoading() {
+      const ov = $("studioLoaderOverlay");
+      if (ov) ov.classList.remove("active");
+    }
+
+    $("exportSelect").onchange = async (e) => {
       const fmt = e.target.value;
-      if (fmt && state.project) {
-        window.location = `/api/export?name=${encodeURIComponent(state.project.id)}&format=${encodeURIComponent(fmt)}`;
-      }
       e.target.value = "";
+      if (!fmt || !state.project) return;
+      showLoading(`Exporting ${fmt.toUpperCase()}...`);
+      try {
+        const res = await fetch(`/api/export?name=${encodeURIComponent(state.project.id)}&format=${encodeURIComponent(fmt)}`);
+        if (!res.ok) throw new Error("Export failed");
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `${state.project.id}.${fmt === "dexpi" ? "dexpi.xml" : fmt === "json" ? "graph.json" : fmt}`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      } catch (err) {
+        alert(err.message || "Export failed");
+      } finally {
+        hideLoading();
+      }
     };
     function toggleKpiFilter(type) {
       const allKeys = Object.keys(TYPE_META);
@@ -1760,11 +1823,37 @@
     }
 
     async function loadSample() {
-      const res = await api("/api/load-sample", { method: "POST", body: "{}" });
-      await refreshProjects(res.project);
+      showLoading("Loading Sample DXF & building Knowledge Graph...");
+      try {
+        const res = await api("/api/load-sample", { method: "POST", body: "{}" });
+        await refreshProjects(res.project);
+      } finally {
+        hideLoading();
+      }
     }
     $("btnLoadSample").onclick = loadSample;
     $("btnEmptySample").onclick = loadSample;
+
+    $("btnDeleteProject").onclick = async () => {
+      if (!state.project) return;
+      const pid = state.project.id;
+      const pname = state.project.name || pid;
+      if (!confirm(`Delete project "${pname}"? This cannot be undone.`)) return;
+      showLoading(`Deleting ${pname}...`);
+      try {
+        await api("/api/delete-project", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ project: pid }),
+        });
+        state.project = null;
+        await refreshProjects();
+      } catch (err) {
+        alert(err.message || "Failed to delete project");
+      } finally {
+        hideLoading();
+      }
+    };
 
     // MOC Diff Modal
     $("btnOpenDiff").onclick = async () => {
@@ -1879,17 +1968,30 @@
         reader.onerror = reject;
         reader.readAsDataURL(f);
       })));
-      const res = await api("/api/upload-dxf", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ plant_name: $("uploadPlantName").value, files }),
-      });
-      closeUpload();
-      await refreshProjects(res.project);
+      showLoading("Uploading & building P&ID Knowledge Graph...");
+      try {
+        const res = await api("/api/upload-dxf", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ plant_name: $("uploadPlantName").value, files }),
+        });
+        closeUpload();
+        await refreshProjects(res.project);
+      } catch (err) {
+        alert(err.message || "Failed to process uploaded file.");
+      } finally {
+        hideLoading();
+      }
     };
 
     const initialProject = new URLSearchParams(window.location.search).get("project") || undefined;
     refreshProjects(initialProject);
   </script>
+  <div id="studioLoaderOverlay">
+    <div class="studio-loader-box">
+      <div class="studio-spinner"></div>
+      <span id="studioLoaderText">Processing...</span>
+    </div>
+  </div>
 </body>
 </html>
