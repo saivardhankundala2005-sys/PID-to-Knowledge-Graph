@@ -606,6 +606,9 @@
       </ul>
 
       <div class="nav-actions">
+        <span id="auth-nav" style="display: inline-flex; align-items: center; gap: 10px;">
+          <a href="/login" class="btn btn-secondary" style="padding: 8px 14px;">Sign In</a>
+        </span>
         <a href="/studio" class="btn btn-primary">Open Workspace</a>
       </div>
     </div>
@@ -1073,6 +1076,29 @@
       }
     }
 
+    async function loadAuthNav() {
+      const el = document.getElementById('auth-nav');
+      if (!el) return;
+      try {
+        const res = await fetch('/api/auth/me');
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.authenticated && data.user) {
+          el.innerHTML = `
+            <span class="mono" style="color: var(--navy); font-size: 12px; background: var(--teal-tint); border: 1px solid #cce7e4; padding: 5px 10px; border-radius: 4px;">
+              ${data.user.name}
+            </span>
+            <button id="home-logout-btn" type="button" class="btn btn-secondary" style="padding: 8px 12px;">Logout</button>
+          `;
+          document.getElementById('home-logout-btn').addEventListener('click', async () => {
+            await fetch('/api/auth/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+            window.location.reload();
+          });
+        }
+      } catch {}
+    }
+
+    loadAuthNav();
     loadPlants();
           });
           return;
@@ -1190,6 +1216,29 @@
       }
     }
 
+    async function loadAuthNav() {
+      const el = document.getElementById('auth-nav');
+      if (!el) return;
+      try {
+        const res = await fetch('/api/auth/me');
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.authenticated && data.user) {
+          el.innerHTML = `
+            <span class="mono" style="color: var(--navy); font-size: 12px; background: var(--teal-tint); border: 1px solid #cce7e4; padding: 5px 10px; border-radius: 4px;">
+              ${data.user.name}
+            </span>
+            <button id="home-logout-btn" type="button" class="btn btn-secondary" style="padding: 8px 12px;">Logout</button>
+          `;
+          document.getElementById('home-logout-btn').addEventListener('click', async () => {
+            await fetch('/api/auth/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+            window.location.reload();
+          });
+        }
+      } catch {}
+    }
+
+    loadAuthNav();
     loadPlants();
 
     document.querySelectorAll('.kg-node').forEach(node => {
